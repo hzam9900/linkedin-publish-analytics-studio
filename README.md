@@ -28,6 +28,8 @@ by Git.
 
 ## Current features
 
+- Import one Notion LinkedIn analytics CSV into the local database. Re-importing
+  updates matching snapshot IDs instead of duplicating them.
 - Add a post once, with its local publication date, text, topic, notes, and an
   optional path to private media.
 - Record multiple performance snapshots for each post.
@@ -35,15 +37,18 @@ by Git.
 - Calculate a 30-day collection date as the publication local date plus 30
   calendar days.
 
+To import, select **Import CSV** in the app and choose one LinkedIn database CSV
+from the Notion export. Do not import both the regular CSV and the alternate
+`_all.csv` view. The app processes the selected file locally and saves
+records to the SQLite database on this computer.
+
 ## Data model
 
 - `posts`: one record per publication.
 - `snapshots`: one record per measurement, linked to a post by `post_id`.
 
-The app is a local starting point. Importing the existing export, editing or
-deleting records, charts, CSV export, and backup workflow are planned follow-up
-features. The current app starts with an empty database; it does not import
-private data automatically.
+The app is an early local version. Charts, editing and deleting records,
+database backup, and CSV export are planned follow-up features.
 
 ## Privacy
 
