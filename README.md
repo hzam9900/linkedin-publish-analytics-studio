@@ -20,27 +20,36 @@ A local Streamlit app for recording LinkedIn post details and performance snapsh
    py -m streamlit run app.py
    ```
 
-The app opens in your browser. On first run, it creates the SQLite database at
+The app is configured to listen on localhost on this computer only. On first run,
+it creates the SQLite database at
 `%USERPROFILE%/LinkedInAnalyticsPrivate/analytics.db` on Windows, outside this
 repository. You can override that location by setting `LINKEDIN_ANALYTICS_DB`
 to a full database file path before starting the app. The database is ignored
 by Git.
 
+## Import your existing Notion data
+
+1. Export the LinkedIn database from Notion as CSV.
+2. If the export is a ZIP, extract it locally.
+3. In the app, select **Import CSV** and choose the main LinkedIn database CSV.
+   Do not import both the regular CSV and the alternate `_all.csv` view.
+4. Review the success message; the app reports how many posts and snapshots it
+   imported.
+
+The selected file is processed by the local app and saved to the SQLite
+database on this computer. Importing the same export again updates matching
+snapshot IDs instead of duplicating them. Existing manually entered records are
+not deleted.
+
 ## Current features
 
-- Import one Notion LinkedIn analytics CSV into the local database. Re-importing
-  updates matching snapshot IDs instead of duplicating them.
+- Import one Notion LinkedIn analytics CSV into the local database.
 - Add a post once, with its local publication date, text, topic, notes, and an
   optional path to private media.
 - Record multiple performance snapshots for each post.
 - View saved posts and snapshots.
 - Calculate a 30-day collection date as the publication local date plus 30
   calendar days.
-
-To import, select **Import CSV** in the app and choose one LinkedIn database CSV
-from the Notion export. Do not import both the regular CSV and the alternate
-`_all.csv` view. The app processes the selected file locally and saves
-records to the SQLite database on this computer.
 
 ## Data model
 
@@ -53,8 +62,9 @@ database backup, and CSV export are planned follow-up features.
 ## Privacy
 
 Keep real analytics, SQLite files, exports, post text, and media out of this
-public repository. The `.gitignore` excludes common local database and data
-paths. Use synthetic records for examples and tests.
+public repository. The app's file uploader is intended for local use with the
+server bound to localhost. The `.gitignore` excludes common local database and
+data paths. Use synthetic records for examples and tests.
 
 ## Scheduling helper
 
