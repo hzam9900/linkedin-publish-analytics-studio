@@ -1,25 +1,56 @@
-# LinkedIn scheduling candidate
+# LinkedIn Performance Analytics
 
-This is a standalone candidate for the currently empty
-`hzam9900/linkedin-publish-analytics-studio` repository. It has not been
-committed or published.
+A local Streamlit app for recording LinkedIn post details and performance snapshots. The app uses SQLite on your computer; real posts, metrics, and media are not included in this repository.
 
-## Rule
+## Run locally
 
-Compute a 30-day collection date as the publication's **local calendar date**
-plus `timedelta(days=30)`. Do not use month arithmetic, the previous snapshot
-date, elapsed UTC hours, or a corresponding day in the next month. The caller
-must supply the publication date in the publisher's local calendar.
+1. Install Python 3.10 or newer.
+2. Open a terminal in this project folder.
+3. Create and activate a virtual environment (optional but recommended):
 
-For example, a publication local date of 2026-11-26 yields 2026-12-26.
+   ```powershell
+   py -m venv .venv
+   .\.venv\Scripts\Activate.ps1
+   ```
 
-## Files
+4. Install the app dependency and start Streamlit:
 
-- `scheduling.py`: the date helper.
-- `tests/test_scheduling.py`: synthetic month-end, year-end, leap-year, and
-  validation cases.
+   ```powershell
+   py -m pip install -r requirements.txt
+   py -m streamlit run app.py
+   ```
 
-All examples are synthetic. No LinkedIn records or private analytics are
-included.
+The app opens in your browser. On first run, it creates the SQLite database at
+`Documents/LinkedInAnalyticsPrivate/analytics.db`, outside this repository.
+You can override that location by setting `LINKEDIN_ANALYTICS_DB` to a full
+database file path before starting the app. The database is ignored by Git.
 
-Run the tests from this directory with `python -m unittest discover -s tests`.
+## Current features
+
+- Add a post once, with its local publication date, text, topic, notes, and an
+  optional path to private media.
+- Record multiple performance snapshots for each post.
+- View saved posts and snapshots.
+- Calculate a 30-day collection date as the publication local date plus 30
+  calendar days.
+
+## Data model
+
+- `posts`: one record per publication.
+- `snapshots`: one record per measurement, linked to a post by `post_id`.
+
+The app is a local starting point. Importing the existing Notion export,
+editing/deleting records, charts, CSV export, and backup workflow are planned
+follow-up features. The current app starts with an empty database; it does not
+import private data automatically.
+
+## Privacy
+
+Keep real analytics, SQLite files, exports, post text, and media out of this
+public repository. The `.gitignore` excludes common local database and data
+paths. Use synthetic records for examples and tests.
+
+## Scheduling helper
+
+`scheduling.py` calculates a collection date using a fixed number of calendar
+days. Synthetic tests are in `tests/test_scheduling.py`.
