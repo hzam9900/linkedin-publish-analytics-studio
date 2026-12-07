@@ -10,6 +10,14 @@ SNAPSHOT_INTERVAL_DAYS = {
     "30 days": 30,
 }
 
+SNAPSHOT_INTERVAL_CODES = {
+    "Initial snapshot": "S01",
+    "24 hours": "S02",
+    "72 hours": "S03",
+    "7 days": "S04",
+    "30 days": "S05",
+}
+
 SNAPSHOT_METRIC_FIELDS = (
     "impressions",
     "reach",
@@ -58,3 +66,11 @@ def missing_snapshot_schedule(
         for interval, due_date in snapshot_schedule(publication_local_date).items()
         if interval not in complete_intervals
     }
+
+
+def snapshot_code(post_id: str, interval: str) -> str:
+    """Return a stable S01-S05 snapshot code for a post and planned interval."""
+    code = SNAPSHOT_INTERVAL_CODES.get(interval)
+    if code is None:
+        raise ValueError(f"Unknown planned snapshot interval: {interval}")
+    return f"{post_id}-{code}"
