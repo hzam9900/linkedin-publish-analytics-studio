@@ -257,19 +257,66 @@ def add_post(
 
 
 def add_snapshot(post_id: str, values: dict[str, Any]) -> None:
+    from scheduling import snapshot_code
+
     fields = (
         "collection_date", "interval", "impressions", "reach", "reactions",
         "comments", "reposts", "saves", "sends", "profile_views",
         "new_followers", "clicks", "notes",
     )
-    columns = ", ".join(("post_id", *fields))
-    placeholders = ", ".join("?" for _ in range(len(fields) + 1))
-    parameters = (post_id, *(values.get(field) for field in fields))
+    metric_fields = (
+        "impressions", "reach", "reactions", "comments", "reposts", "saves",
+        "sends", "profile_views", "new_followers", "clicks",
+        "in_network_pct", "out_of_network_pct", "core_interactions",
+        "core_engagement_rate",
+    )
+    source_id = snapshot_code(post_id, values["interval"])
     with connect() as connection:
-        connection.execute(
-            f"INSERT INTO snapshots ({columns}) VALUES ({placeholders})",
-            parameters,
+        existing = connection.execute(
+            """
+            SELECT snapshot_id, impressions, reach, reactions, comments, reposts,
+                   saves, sends, profile_views, new_followers, clicks,
+                   in_network_pct, out_of_network_pct, core_interactions,
+                   core_engagement_rate
+            FROM snapshots
+            WHERE post_id = ? AND interval = ?
+            ORDER BY snapshot_id
+            """,
+            (post_id, values["interval"]),
+        ).fetchall()
+        pending = next(
+            (
+                row for row in existing
+                if all(row[field] is None for field in metric_fields)
+            ),
+            None,
         )
+        if pending is None and existing:
+            raise ValueError(
+                "This snapshot interval already has metrics. Choose a missing milestone."
+            )
+
+        if pending is not None:
+            assignments = ", ".join(f"{field} = ?" for field in fields)
+            parameters = tuple(values.get(field) for field in fields)
+            connection.execute(
+                f"""
+                UPDATE snapshots
+                SET {assignments},
+                    source_snapshot_id = COALESCE(source_snapshot_id, ?)
+                WHERE snapshot_id = ?
+                """,
+                (*parameters, source_id, pending["snapshot_id"]),
+            )
+        else:
+            insert_fields = ("post_id", *fields, "source_snapshot_id")
+            columns = ", ".join(insert_fields)
+            placeholders = ", ".join("?" for _ in insert_fields)
+            parameters = (post_id, *(values.get(field) for field in fields), source_id)
+            connection.execute(
+                f"INSERT INTO snapshots ({columns}) VALUES ({placeholders})",
+                parameters,
+            )
 
 
 def list_snapshots(post_id: str | None = None) -> list[dict[str, Any]]:
