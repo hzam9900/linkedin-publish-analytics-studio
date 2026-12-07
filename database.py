@@ -214,7 +214,9 @@ def import_notion_csv(file_bytes: bytes) -> dict[str, int]:
             connection.execute(
                 f"""
                 INSERT INTO snapshots ({columns}) VALUES ({placeholders})
-                ON CONFLICT(source_snapshot_id) DO UPDATE SET {updates}
+                ON CONFLICT(source_snapshot_id)
+                WHERE source_snapshot_id IS NOT NULL
+                DO UPDATE SET {updates}
                 """,
                 tuple(row[field] for field in fields),
             )
