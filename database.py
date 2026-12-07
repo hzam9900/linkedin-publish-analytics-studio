@@ -1,8 +1,8 @@
 """SQLite storage for local LinkedIn post and snapshot records.
 
 The database path can be set with LINKEDIN_ANALYTICS_DB. By default, the
-database is created under the user's Documents/LinkedInAnalyticsPrivate folder,
-outside the repository.
+database is created directly under the user's home folder, outside the
+repository, so it does not depend on a Documents folder being present.
 """
 from __future__ import annotations
 
@@ -12,9 +12,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
-DEFAULT_DB_PATH = (
-    Path.home() / "Documents" / "LinkedInAnalyticsPrivate" / "analytics.db"
-)
+DEFAULT_DB_PATH = Path.home() / "LinkedInAnalyticsPrivate" / "analytics.db"
 
 
 def database_path() -> Path:
