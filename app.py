@@ -99,7 +99,6 @@ elif page == "Import CSV":
                     f"Imported {result['posts']} posts and "
                     f"{result['snapshots']} snapshots into the local database."
                 )
-                st.rerun()
     st.caption(
         "Imported records are stored in the LinkedInAnalyticsPrivate folder "
         "under your Windows user profile."
@@ -135,7 +134,6 @@ elif page == "Add a post":
                 st.error(f"Could not save the post: {exc}")
             else:
                 st.success(f"Saved {post_id.strip()}.")
-                st.rerun()
 
 elif page == "Record a snapshot":
     st.subheader("Record a snapshot")
@@ -183,7 +181,6 @@ elif page == "Record a snapshot":
                 st.error(f"Could not save the snapshot: {exc}")
             else:
                 st.success("Snapshot saved.")
-                st.rerun()
 
 else:
     st.subheader("30-day collection schedule")
