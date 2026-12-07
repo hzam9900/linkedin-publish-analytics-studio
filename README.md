@@ -41,6 +41,16 @@ database on this computer. Importing the same export again updates matching
 snapshot IDs instead of duplicating them. Existing manually entered records are
 not deleted.
 
+## Snapshot protocol
+
+The planned collection milestones are **initial**, **24 hours**, **72 hours**,
+**7 days**, and **30 calendar days** from the publication local date. The
+72-hour milestone is three calendar days after publication. The 30-day date is
+calculated as publication local date plus 30 days, not as one month later.
+
+For a post published on 2026-11-26, the milestones fall on November 26, 27,
+29, December 3, and December 26, 2026.
+
 ## Current features
 
 - Import one Notion LinkedIn analytics CSV into the local database.
@@ -68,5 +78,6 @@ data paths. Use synthetic records for examples and tests.
 
 ## Scheduling helper
 
-`scheduling.py` calculates a collection date using a fixed number of calendar
-days. Synthetic tests are in `tests/test_scheduling.py`.
+`scheduling.py` defines the agreed snapshot milestones and calculates their
+dates from a publication local date. Synthetic tests are in
+`tests/test_scheduling.py`.
