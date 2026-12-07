@@ -1,14 +1,12 @@
-"""SQLite storage for local LinkedIn post and snapshot records.
-
-The database path can be set with LINKEDIN_ANALYTICS_DB. By default, the
-database is created directly under the user's home folder, outside the
-repository, so it does not depend on a Documents folder being present.
-"""
+"""SQLite storage for local LinkedIn post and snapshot records."""
 from __future__ import annotations
 
+import csv
+import io
 import os
 import sqlite3
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -34,6 +32,12 @@ def connect() -> Iterator[sqlite3.Connection]:
         connection.close()
 
 
+def _ensure_column(connection: sqlite3.Connection, table: str, name: str, sql_type: str) -> None:
+    existing = {row["name"] for row in connection.execute(f"PRAGMA table_info({table})")}
+    if name not in existing:
+        connection.execute(f"ALTER TABLE {table} ADD COLUMN {name} {sql_type}")
+
+
 def initialize_database() -> None:
     with connect() as connection:
         connection.executescript(
@@ -47,7 +51,6 @@ def initialize_database() -> None:
                 media_path TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
-
             CREATE TABLE IF NOT EXISTS snapshots (
                 snapshot_id INTEGER PRIMARY KEY AUTOINCREMENT,
                 post_id TEXT NOT NULL REFERENCES posts(post_id) ON DELETE CASCADE,
@@ -66,11 +69,156 @@ def initialize_database() -> None:
                 notes TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
-
             CREATE INDEX IF NOT EXISTS idx_snapshots_post_date
                 ON snapshots(post_id, collection_date);
             """
         )
+        _ensure_column(connection, "posts", "post_url", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(connection, "snapshots", "in_network_pct", "REAL")
+        _ensure_column(connection, "snapshots", "out_of_network_pct", "REAL")
+        _ensure_column(connection, "snapshots", "core_interactions", "INTEGER")
+        _ensure_column(connection, "snapshots", "core_engagement_rate", "REAL")
+        _ensure_column(connection, "snapshots", "source_snapshot_id", "TEXT")
+        connection.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_snapshots_source_id "
+            "ON snapshots(source_snapshot_id) WHERE source_snapshot_id IS NOT NULL"
+        )
+
+
+def _parse_date(value: str) -> str:
+    value = (value or "").strip()
+    if not value:
+        raise ValueError("A row is missing its collection date.")
+    for fmt in ("%Y-%m-%d", "%B %d, %Y", "%b %d, %Y", "%m/%d/%Y"):
+        try:
+            return datetime.strptime(value, fmt).date().isoformat()
+        except ValueError:
+            continue
+    raise ValueError(f"Unrecognized date: {value}")
+
+
+def _number(value: str, *, percent: bool = False) -> float | int | None:
+    value = (value or "").strip().replace(",", "")
+    if not value:
+        return None
+    value = value.removesuffix("%").strip()
+    try:
+        return float(value) if percent else int(float(value))
+    except ValueError as exc:
+        raise ValueError(f"Unrecognized numeric value: {value}") from exc
+
+
+def import_notion_csv(file_bytes: bytes) -> dict[str, int]:
+    """Import one Notion database CSV; repeated imports update matching records."""
+    try:
+        text = file_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise ValueError("Please choose a UTF-8 Notion CSV export.") from exc
+    reader = csv.DictReader(io.StringIO(text))
+    if not reader.fieldnames:
+        raise ValueError("The selected file has no CSV header row.")
+    headers = {header.strip() for header in reader.fieldnames if header}
+    required = {"snapshot_id", "post_id", "collection_date", "interval"}
+    if not required.issubset(headers):
+        raise ValueError(
+            "This file does not look like the LinkedIn snapshots export. "
+            "It must contain snapshot_id, post_id, collection_date, and interval."
+        )
+
+    rows: list[dict[str, Any]] = []
+    post_info: dict[str, dict[str, str]] = {}
+    for raw in reader:
+        row = {str(key).strip(): (value or "").strip() for key, value in raw.items() if key}
+        snapshot_id, post_id = row.get("snapshot_id", ""), row.get("post_id", "")
+        if not snapshot_id or not post_id:
+            continue
+        collection_date = _parse_date(row.get("collection_date", ""))
+        interval = row.get("interval", "")
+        if not interval:
+            raise ValueError(f"Snapshot {snapshot_id} is missing its interval.")
+        initial = interval.lower().startswith("initial")
+        post = post_info.setdefault(
+            post_id,
+            {
+                "publication_local_date": collection_date,
+                "post_text": "",
+                "post_url": "",
+            },
+        )
+        if initial:
+            post["publication_local_date"] = collection_date
+        content = row.get("Post Content (Text)", "")
+        if content and not post["post_text"]:
+            post["post_text"] = content
+        post["post_url"] = row.get("post_url", "") or post["post_url"]
+
+        rows.append(
+            {
+                "source_snapshot_id": snapshot_id,
+                "post_id": post_id,
+                "collection_date": collection_date,
+                "interval": interval,
+                "impressions": _number(row.get("impressions", "")),
+                "reach": _number(row.get("reach", "")),
+                "reactions": _number(row.get("reactions", "")),
+                "comments": _number(row.get("comments", "")),
+                "reposts": _number(row.get("reposts", "")),
+                "saves": _number(row.get("saves", "")),
+                "sends": _number(row.get("sends", "")),
+                "profile_views": _number(row.get("prof_views", "")),
+                "new_followers": _number(row.get("new_follow", "")),
+                "clicks": _number(row.get("clicks", "")),
+                "in_network_pct": _number(row.get("in_network_pct", ""), percent=True),
+                "out_of_network_pct": _number(row.get("out_of_network_pct", ""), percent=True),
+                "core_interactions": _number(row.get("core_interactions", "")),
+                "core_engagement_rate": _number(
+                    row.get("core_engagement_rate", ""), percent=True
+                ),
+                "notes": row.get("notes", ""),
+            }
+        )
+
+    if not rows:
+        raise ValueError("No snapshot rows with both snapshot_id and post_id were found.")
+
+    with connect() as connection:
+        for post_id, post in post_info.items():
+            connection.execute(
+                """
+                INSERT INTO posts
+                    (post_id, publication_local_date, post_text, post_url)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(post_id) DO UPDATE SET
+                    publication_local_date = excluded.publication_local_date,
+                    post_text = CASE WHEN excluded.post_text <> ''
+                        THEN excluded.post_text ELSE posts.post_text END,
+                    post_url = CASE WHEN excluded.post_url <> ''
+                        THEN excluded.post_url ELSE posts.post_url END
+                """,
+                (
+                    post_id,
+                    post["publication_local_date"],
+                    post["post_text"],
+                    post["post_url"],
+                ),
+            )
+        for row in rows:
+            fields = tuple(row)
+            columns = ", ".join(fields)
+            placeholders = ", ".join("?" for _ in fields)
+            updates = ", ".join(
+                f"{field}=excluded.{field}"
+                for field in fields
+                if field != "source_snapshot_id"
+            )
+            connection.execute(
+                f"""
+                INSERT INTO snapshots ({columns}) VALUES ({placeholders})
+                ON CONFLICT(source_snapshot_id) DO UPDATE SET {updates}
+                """,
+                tuple(row[field] for field in fields),
+            )
+    return {"posts": len(post_info), "snapshots": len(rows)}
 
 
 def list_posts() -> list[dict[str, Any]]:
