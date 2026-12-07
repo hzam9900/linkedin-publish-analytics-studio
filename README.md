@@ -21,9 +21,10 @@ A local Streamlit app for recording LinkedIn post details and performance snapsh
    ```
 
 The app opens in your browser. On first run, it creates the SQLite database at
-`Documents/LinkedInAnalyticsPrivate/analytics.db`, outside this repository.
-You can override that location by setting `LINKEDIN_ANALYTICS_DB` to a full
-database file path before starting the app. The database is ignored by Git.
+`%USERPROFILE%/LinkedInAnalyticsPrivate/analytics.db` on Windows, outside this
+repository. You can override that location by setting `LINKEDIN_ANALYTICS_DB`
+to a full database file path before starting the app. The database is ignored
+by Git.
 
 ## Current features
 
@@ -39,10 +40,10 @@ database file path before starting the app. The database is ignored by Git.
 - `posts`: one record per publication.
 - `snapshots`: one record per measurement, linked to a post by `post_id`.
 
-The app is a local starting point. Importing the existing Notion export,
-editing/deleting records, charts, CSV export, and backup workflow are planned
-follow-up features. The current app starts with an empty database; it does not
-import private data automatically.
+The app is a local starting point. Importing the existing export, editing or
+deleting records, charts, CSV export, and backup workflow are planned follow-up
+features. The current app starts with an empty database; it does not import
+private data automatically.
 
 ## Privacy
 
