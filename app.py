@@ -3,7 +3,14 @@ from datetime import date, timedelta
 
 import streamlit as st
 
-from database import add_post, add_snapshot, initialize_database, list_posts, list_snapshots
+from database import (
+    add_post,
+    add_snapshot,
+    import_notion_csv,
+    initialize_database,
+    list_posts,
+    list_snapshots,
+)
 
 st.set_page_config(page_title="LinkedIn Analytics", page_icon="📊", layout="wide")
 initialize_database()
@@ -13,7 +20,7 @@ st.caption("Local app: records are saved in a SQLite database on this computer."
 
 page = st.sidebar.radio(
     "Go to",
-    ["Overview", "Add a post", "Record a snapshot", "30-day schedule"],
+    ["Overview", "Import CSV", "Add a post", "Record a snapshot", "30-day schedule"],
 )
 
 posts = list_posts()
@@ -21,7 +28,7 @@ posts = list_posts()
 if page == "Overview":
     st.subheader("Posts")
     if not posts:
-        st.info("No posts yet. Add your first post to begin.")
+        st.info("No posts yet. Import your Notion CSV or add your first post.")
     else:
         st.dataframe(
             [
@@ -57,7 +64,46 @@ if page == "Overview":
             hide_index=True,
         )
     else:
-        st.info("Snapshots will appear here after you record them.")
+        st.info("Snapshots will appear here after import or manual entry.")
+
+elif page == "Import CSV":
+    st.subheader("Import your Notion analytics CSV")
+    st.write(
+        "Choose one LinkedIn database CSV from your Notion export. The import runs "
+        "in this local app and saves records to your private SQLite database."
+    )
+    st.info(
+        "Select only one CSV. If your ZIP contains a regular database CSV and an "
+        "alternate file ending in _all.csv, import the regular CSV only."
+    )
+    uploaded = st.file_uploader(
+        "Choose the LinkedIn analytics CSV",
+        type=["csv"],
+        help="The CSV is processed by this app on your computer; it is not sent to GitHub.",
+    )
+    if uploaded is not None:
+        st.caption(f"Selected: {uploaded.name} ({uploaded.size:,} bytes)")
+        st.warning(
+            "Importing again updates matching Notion snapshot IDs and does not create "
+            "duplicates. Existing manually entered records are not deleted."
+        )
+        if st.button("Import CSV into this computer", type="primary"):
+            try:
+                result = import_notion_csv(uploaded.getvalue())
+            except (ValueError, UnicodeDecodeError) as exc:
+                st.error(str(exc))
+            except Exception as exc:
+                st.error(f"Import failed. No partial import was saved. Details: {exc}")
+            else:
+                st.success(
+                    f"Imported {result['posts']} posts and "
+                    f"{result['snapshots']} snapshots into the local database."
+                )
+                st.rerun()
+    st.caption(
+        "Imported records are stored in the LinkedInAnalyticsPrivate folder "
+        "under your Windows user profile."
+    )
 
 elif page == "Add a post":
     st.subheader("Add a post")
@@ -94,7 +140,7 @@ elif page == "Add a post":
 elif page == "Record a snapshot":
     st.subheader("Record a snapshot")
     if not posts:
-        st.info("Add a post before recording its first snapshot.")
+        st.info("Import a CSV or add a post before recording its first snapshot.")
     else:
         labels = {f'{p["post_id"]} — {p["publication_local_date"]}': p["post_id"] for p in posts}
         selected_label = st.selectbox("Post", list(labels))
@@ -142,7 +188,7 @@ elif page == "Record a snapshot":
 else:
     st.subheader("30-day collection schedule")
     if not posts:
-        st.info("Add a post to see its planned 30-day collection date.")
+        st.info("Import a CSV or add a post to see its planned 30-day collection date.")
     else:
         st.dataframe(
             [
