@@ -56,6 +56,8 @@ For a post published on 2026-11-26, the milestones fall on November 26, 27,
 - Import one Notion LinkedIn analytics CSV into the local database.
 - Add a post once, with its local publication date, text, topic, notes, and an
   optional path to private media.
+- Record missing protocol snapshots from a dropdown showing the snapshot ID, due date, and interval; saving fills an imported empty row when one exists.
+- View in-app reminders for overdue and upcoming missing collection milestones (the app must be open; these are not desktop notifications).
 - Record multiple performance snapshots for each post.
 - View saved posts and snapshots.
 - Calculate a 30-day collection date as the publication local date plus 30
