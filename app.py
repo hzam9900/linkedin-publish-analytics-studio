@@ -11,6 +11,7 @@ from database import (
     list_posts,
     list_snapshots,
 )
+from scheduling import missing_snapshot_schedule, snapshot_code
 
 st.set_page_config(page_title="LinkedIn Analytics", page_icon="📊", layout="wide")
 initialize_database()
@@ -20,7 +21,14 @@ st.caption("Local app: records are saved in a SQLite database on this computer."
 
 page = st.sidebar.radio(
     "Go to",
-    ["Overview", "Import CSV", "Add a post", "Record a snapshot", "30-day schedule"],
+    [
+        "Overview",
+        "Import CSV",
+        "Add a post",
+        "Record a snapshot",
+        "Collection reminders",
+        "30-day schedule",
+    ],
 )
 
 posts = list_posts()
@@ -140,47 +148,117 @@ elif page == "Record a snapshot":
     if not posts:
         st.info("Import a CSV or add a post before recording its first snapshot.")
     else:
-        labels = {f'{p["post_id"]} — {p["publication_local_date"]}': p["post_id"] for p in posts}
-        selected_label = st.selectbox("Post", list(labels))
-        selected_id = labels[selected_label]
-        with st.form("snapshot_form", clear_on_submit=True):
-            interval = st.selectbox(
-                "Snapshot interval",
-                ["Initial snapshot", "24 hours", "72 hours", "7 days", "30 days", "Other"],
+        pending = {}
+        for post in posts:
+            post_date = date.fromisoformat(post["publication_local_date"])
+            saved_rows = list_snapshots(post["post_id"])
+            for interval, due_date in missing_snapshot_schedule(post_date, saved_rows).items():
+                code = snapshot_code(post["post_id"], interval)
+                pending[code] = {
+                    "post_id": post["post_id"],
+                    "interval": interval,
+                    "due_date": due_date,
+                }
+
+        saved_notice = st.session_state.pop("snapshot_saved_notice", None)
+        if saved_notice:
+            st.success(saved_notice)
+
+        if not pending:
+            st.success("All planned snapshot milestones have metrics recorded.")
+        else:
+            def option_label(code):
+                item = pending[code]
+                return (
+                    f"{code} — {item['due_date'].isoformat()} "
+                    f"({item['interval']})"
+                )
+
+            selected_code = st.selectbox(
+                "Missing snapshot",
+                list(pending),
+                format_func=option_label,
             )
-            collection_date = st.date_input("Collection local date", value=date.today())
-            cols = st.columns(3)
-            metrics = {}
-            fields = [
-                ("impressions", "Impressions"),
-                ("reach", "Reach"),
-                ("reactions", "Reactions"),
-                ("comments", "Comments"),
-                ("reposts", "Reposts"),
-                ("saves", "Saves"),
-                ("sends", "Sends"),
-                ("profile_views", "Profile views"),
-                ("new_followers", "New followers"),
-                ("clicks", "Clicks"),
-            ]
-            for index, (key, label) in enumerate(fields):
-                with cols[index % len(cols)]:
-                    metrics[key] = st.number_input(label, min_value=0, step=1, value=0)
-            snapshot_notes = st.text_area("Snapshot notes")
-            submitted = st.form_submit_button("Save snapshot")
-        if submitted:
-            values = {
-                "collection_date": collection_date.isoformat(),
-                "interval": interval,
-                **metrics,
-                "notes": snapshot_notes,
-            }
-            try:
-                add_snapshot(selected_id, values)
-            except Exception as exc:
-                st.error(f"Could not save the snapshot: {exc}")
+            selected = pending[selected_code]
+            st.caption(
+                f"Post: {selected['post_id']} · "
+                f"Planned collection date: {selected['due_date'].isoformat()}"
+            )
+            with st.form("snapshot_form", clear_on_submit=True):
+                collection_date = st.date_input(
+                    "Actual collection date",
+                    value=selected["due_date"],
+                    key=f"collection_date_{selected_code}",
+                )
+                cols = st.columns(3)
+                metrics = {}
+                fields = [
+                    ("impressions", "Impressions"),
+                    ("reach", "Reach"),
+                    ("reactions", "Reactions"),
+                    ("comments", "Comments"),
+                    ("reposts", "Reposts"),
+                    ("saves", "Saves"),
+                    ("sends", "Sends"),
+                    ("profile_views", "Profile views"),
+                    ("new_followers", "New followers"),
+                    ("clicks", "Clicks"),
+                ]
+                for index, (key, label) in enumerate(fields):
+                    with cols[index % len(cols)]:
+                        metrics[key] = st.number_input(
+                            label, min_value=0, step=1, value=0
+                        )
+                snapshot_notes = st.text_area("Snapshot notes")
+                submitted = st.form_submit_button("Save snapshot")
+            if submitted:
+                values = {
+                    "collection_date": collection_date.isoformat(),
+                    "interval": selected["interval"],
+                    **metrics,
+                    "notes": snapshot_notes,
+                }
+                try:
+                    add_snapshot(selected["post_id"], values)
+                except Exception as exc:
+                    st.error(f"Could not save the snapshot: {exc}")
+                else:
+                    st.session_state["snapshot_saved_notice"] = (
+                        f"Saved {selected_code} for {collection_date.isoformat()}."
+                    )
+                    st.rerun()
+
+elif page == "Collection reminders":
+    st.subheader("Collection reminders")
+    st.caption(
+        "Pending milestones are calculated from each publication local date. "
+        "These reminders appear while the local app is open; they are not desktop notifications."
+    )
+    today = date.today()
+    reminders = []
+    for post in posts:
+        post_date = date.fromisoformat(post["publication_local_date"])
+        saved_rows = list_snapshots(post["post_id"])
+        for interval, due_date in missing_snapshot_schedule(post_date, saved_rows).items():
+            if due_date < today:
+                status = f"Overdue by {(today - due_date).days} days"
+            elif due_date == today:
+                status = "Due today"
             else:
-                st.success("Snapshot saved.")
+                status = f"Upcoming in {(due_date - today).days} days"
+            reminders.append(
+                {
+                    "Snapshot ID": snapshot_code(post["post_id"], interval),
+                    "Post ID": post["post_id"],
+                    "Milestone": interval,
+                    "Collection date": due_date.isoformat(),
+                    "Status": status,
+                }
+            )
+    if reminders:
+        st.dataframe(reminders, use_container_width=True, hide_index=True)
+    else:
+        st.success("No missing collection milestones.")
 
 else:
     st.subheader("30-day collection schedule")
