@@ -17,7 +17,7 @@ The planned milestones are **Initial snapshot**, **24 hours**, **72 hours**, **7
 
 ### 2. Bringing data from an existing tool
 
-If your records live in Excel, Monday.com, Notion, or another database, export or copy them into a spreadsheet and adapt them to the app's CSV format. The importer does not accept every software export as-is.
+If your records live in Excel, Monday.com, Notion, or another database, export or copy them into a spreadsheet and adapt them to the app's CSV format. The importer does not accept every software export as-is. The current app screen still uses some legacy Notion wording, but the CSV format in this guide can be prepared from any source.
 
 1. Keep an untouched copy of your original export.
 2. Reshape the data to one row per snapshot, with the required IDs, dates, and interval labels.
