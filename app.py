@@ -7,10 +7,12 @@ import streamlit as st
 from database import (
     add_post,
     add_snapshot,
+    delete_post,
     import_notion_csv,
     initialize_database,
     list_posts,
     list_snapshots,
+    update_post,
 )
 from scheduling import missing_snapshot_schedule, snapshot_code
 
@@ -82,22 +84,136 @@ posts = list_posts()
 
 if page == "Overview":
     st.subheader("Posts")
+    management_notice = st.session_state.pop("post_management_notice", None)
+    if management_notice:
+        st.success(management_notice)
+
     if not posts:
         st.info("No posts yet. Import your Notion CSV or add your first post.")
     else:
-        st.dataframe(
-            [
-                {
-                    "Post ID": post["post_id"],
-                    "Publication date": post["publication_local_date"],
-                    "Topic": post["topic"],
-                    "Snapshots": post["snapshot_count"],
-                }
-                for post in posts
-            ],
-            use_container_width=True,
-            hide_index=True,
+        table_column, controls_column = st.columns([3, 1])
+        with table_column:
+            st.dataframe(
+                [
+                    {
+                        "Post ID": post["post_id"],
+                        "Publication date": post["publication_local_date"],
+                        "Topic": post["topic"],
+                        "Snapshots": post["snapshot_count"],
+                    }
+                    for post in posts
+                ],
+                use_container_width=True,
+                hide_index=True,
+            )
+        with controls_column:
+            st.markdown("#### Manage a post")
+            managed_post_id = st.selectbox(
+                "Select post",
+                [post["post_id"] for post in posts],
+                key="managed_post_id",
+            )
+            edit_column, delete_column = st.columns(2)
+            with edit_column:
+                if st.button("Edit details", key="edit_selected_post"):
+                    st.session_state["editing_post_id"] = managed_post_id
+                    st.session_state.pop("deleting_post_id", None)
+            with delete_column:
+                if st.button("Delete", key="delete_selected_post"):
+                    st.session_state["deleting_post_id"] = managed_post_id
+                    st.session_state.pop("editing_post_id", None)
+
+        editing_post_id = st.session_state.get("editing_post_id")
+        selected_post = next(
+            (post for post in posts if post["post_id"] == editing_post_id),
+            None,
         )
+        if selected_post:
+            st.markdown(f"#### Edit {editing_post_id}")
+            with st.form(f"edit_post_form_{editing_post_id}"):
+                edit_publication_date = st.date_input(
+                    "Publication local date",
+                    value=date.fromisoformat(selected_post["publication_local_date"]),
+                    key=f"edit_publication_date_{editing_post_id}",
+                )
+                edit_topic = st.text_input(
+                    "Topic",
+                    value=selected_post["topic"],
+                    key=f"edit_topic_{editing_post_id}",
+                )
+                edit_post_text = st.text_area(
+                    "Post text",
+                    value=selected_post["post_text"],
+                    key=f"edit_post_text_{editing_post_id}",
+                )
+                edit_notes = st.text_area(
+                    "Learning notes",
+                    value=selected_post["notes"],
+                    key=f"edit_notes_{editing_post_id}",
+                )
+                edit_media_path = st.text_input(
+                    "Local media path (optional)",
+                    value=selected_post["media_path"],
+                    key=f"edit_media_path_{editing_post_id}",
+                )
+                save_edits = st.form_submit_button("Save post details")
+            if save_edits:
+                try:
+                    update_post(
+                        editing_post_id,
+                        edit_publication_date.isoformat(),
+                        edit_post_text,
+                        edit_topic,
+                        edit_notes,
+                        edit_media_path,
+                    )
+                except Exception as exc:
+                    st.error(f"Could not update the post: {exc}")
+                else:
+                    st.session_state["post_management_notice"] = (
+                        f"Updated {editing_post_id}."
+                    )
+                    st.session_state.pop("editing_post_id", None)
+                    st.rerun()
+            if st.button("Cancel editing", key=f"cancel_edit_{editing_post_id}"):
+                st.session_state.pop("editing_post_id", None)
+                st.rerun()
+
+        deleting_post_id = st.session_state.get("deleting_post_id")
+        post_to_delete = next(
+            (post for post in posts if post["post_id"] == deleting_post_id),
+            None,
+        )
+        if post_to_delete:
+            snapshot_count = post_to_delete["snapshot_count"]
+            st.warning(
+                f"Deleting {deleting_post_id} permanently removes the post and "
+                f"its {snapshot_count} snapshot(s). This cannot be undone."
+            )
+            confirmed = st.checkbox(
+                f"I understand: permanently delete {deleting_post_id}",
+                key=f"confirm_delete_{deleting_post_id}",
+            )
+            if st.button(
+                "Confirm permanent deletion",
+                key=f"confirm_delete_button_{deleting_post_id}",
+                disabled=not confirmed,
+            ):
+                try:
+                    delete_post(deleting_post_id)
+                except Exception as exc:
+                    st.error(f"Could not delete the post: {exc}")
+                else:
+                    st.session_state["post_management_notice"] = (
+                        f"Deleted {deleting_post_id} and its snapshots."
+                    )
+                    st.session_state.pop("deleting_post_id", None)
+                    st.session_state.pop(
+                        f"confirm_delete_{deleting_post_id}",
+                        None,
+                    )
+                    st.rerun()
+
     st.subheader("Recent snapshots")
     snapshots = list_snapshots()
     if snapshots:
