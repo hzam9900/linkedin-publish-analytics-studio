@@ -131,6 +131,13 @@ if page == "Overview":
         if selected_post:
             st.markdown(f"#### Edit {editing_post_id}")
             with st.form(f"edit_post_form_{editing_post_id}"):
+                edit_post_id = st.text_input(
+                    "Post ID",
+                    value=selected_post["post_id"],
+                    key=f"edit_post_id_{editing_post_id}",
+                    max_chars=100,
+                    required=True,
+                )
                 edit_publication_date = st.date_input(
                     "Publication local date",
                     value=date.fromisoformat(selected_post["publication_local_date"]),
@@ -166,13 +173,22 @@ if page == "Overview":
                         edit_topic,
                         edit_notes,
                         edit_media_path,
+                        new_post_id=edit_post_id,
                     )
                 except Exception as exc:
                     st.error(f"Could not update the post: {exc}")
                 else:
-                    st.session_state["post_management_notice"] = (
-                        f"Updated {editing_post_id}."
-                    )
+                    updated_id = edit_post_id.strip()
+                    if updated_id != editing_post_id:
+                        st.session_state["post_management_notice"] = (
+                            f"Changed post ID from {editing_post_id} to {updated_id} "
+                            "and preserved its snapshots."
+                        )
+                        st.session_state.pop("managed_post_id", None)
+                    else:
+                        st.session_state["post_management_notice"] = (
+                            f"Updated {editing_post_id}."
+                        )
                     st.session_state.pop("editing_post_id", None)
                     st.rerun()
             if st.button("Cancel editing", key=f"cancel_edit_{editing_post_id}"):
