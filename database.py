@@ -264,27 +264,70 @@ def update_post(
     topic: str = "",
     notes: str = "",
     media_path: str = "",
+    new_post_id: str | None = None,
 ) -> None:
-    """Update the editable details for an existing post."""
+    """Update a post, optionally changing its ID while preserving snapshots."""
+    old_id = post_id.strip()
+    target_id = (new_post_id if new_post_id is not None else post_id).strip()
+    if not target_id:
+        raise ValueError("A post ID is required.")
+
     with connect() as connection:
+        if target_id != old_id:
+            duplicate = connection.execute(
+                "SELECT 1 FROM posts WHERE post_id = ?",
+                (target_id,),
+            ).fetchone()
+            if duplicate:
+                raise ValueError(f"A post with ID {target_id} already exists.")
+            # Defer FK checks until both the parent ID and snapshot references
+            # have been changed within this transaction.
+            connection.execute("PRAGMA defer_foreign_keys = ON")
+
         result = connection.execute(
             """
             UPDATE posts
-            SET publication_local_date = ?, post_text = ?, topic = ?,
-                notes = ?, media_path = ?
+            SET post_id = ?, publication_local_date = ?, post_text = ?,
+                topic = ?, notes = ?, media_path = ?
             WHERE post_id = ?
             """,
             (
+                target_id,
                 publication_local_date,
                 post_text,
                 topic,
                 notes,
                 media_path,
-                post_id.strip(),
+                old_id,
             ),
         )
         if result.rowcount == 0:
-            raise ValueError(f"No post found with ID {post_id.strip()}.")
+            raise ValueError(f"No post found with ID {old_id}.")
+
+        if target_id != old_id:
+            snapshots = connection.execute(
+                """
+                SELECT snapshot_id, source_snapshot_id
+                FROM snapshots
+                WHERE post_id = ?
+                """,
+                (old_id,),
+            ).fetchall()
+            connection.execute(
+                "UPDATE snapshots SET post_id = ? WHERE post_id = ?",
+                (target_id, old_id),
+            )
+            for snapshot in snapshots:
+                source_id = snapshot["source_snapshot_id"]
+                if source_id and source_id.startswith(f"{old_id}-S"):
+                    connection.execute(
+                        "UPDATE snapshots SET source_snapshot_id = ? "
+                        "WHERE snapshot_id = ?",
+                        (
+                            f"{target_id}{source_id[len(old_id):]}",
+                            snapshot["snapshot_id"],
+                        ),
+                    )
 
 
 def delete_post(post_id: str) -> None:
