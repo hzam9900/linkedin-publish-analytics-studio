@@ -256,6 +256,48 @@ def add_post(
         )
 
 
+
+def update_post(
+    post_id: str,
+    publication_local_date: str,
+    post_text: str = "",
+    topic: str = "",
+    notes: str = "",
+    media_path: str = "",
+) -> None:
+    """Update the editable details for an existing post."""
+    with connect() as connection:
+        result = connection.execute(
+            """
+            UPDATE posts
+            SET publication_local_date = ?, post_text = ?, topic = ?,
+                notes = ?, media_path = ?
+            WHERE post_id = ?
+            """,
+            (
+                publication_local_date,
+                post_text,
+                topic,
+                notes,
+                media_path,
+                post_id.strip(),
+            ),
+        )
+        if result.rowcount == 0:
+            raise ValueError(f"No post found with ID {post_id.strip()}.")
+
+
+def delete_post(post_id: str) -> None:
+    """Delete a post and its snapshots using the configured foreign-key cascade."""
+    with connect() as connection:
+        result = connection.execute(
+            "DELETE FROM posts WHERE post_id = ?",
+            (post_id.strip(),),
+        )
+        if result.rowcount == 0:
+            raise ValueError(f"No post found with ID {post_id.strip()}.")
+
+
 def add_snapshot(post_id: str, values: dict[str, Any]) -> None:
     from scheduling import snapshot_code
 
