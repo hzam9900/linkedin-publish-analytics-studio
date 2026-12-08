@@ -1,4 +1,5 @@
 """Local Streamlit interface for LinkedIn post and snapshot records."""
+import re
 from datetime import date, timedelta
 
 import streamlit as st
@@ -30,6 +31,52 @@ page = st.sidebar.radio(
         "30-day schedule",
     ],
 )
+
+
+def recommended_post_id(existing_posts):
+    """Suggest the next post ID from the existing ID pattern."""
+    current_year = date.today().year
+    dated_ids = []
+    numeric_ids = []
+
+    for post in existing_posts:
+        post_id = str(post.get("post_id", "")).strip()
+        created_at = post.get("created_at", "")
+        dated_match = re.fullmatch(r"(.+)-(\\d{4})-(\\d+)", post_id)
+        if dated_match:
+            dated_ids.append(
+                (dated_match.group(1), int(dated_match.group(2)),
+                 int(dated_match.group(3)), created_at)
+            )
+        else:
+            numeric_match = re.fullmatch(r"(.+?)(\\d+)", post_id)
+            if numeric_match:
+                numeric_ids.append(
+                    (numeric_match.group(1), int(numeric_match.group(2)),
+                     len(numeric_match.group(2)), created_at)
+                )
+
+    if dated_ids:
+        prefix = max(dated_ids, key=lambda item: item[3])[0]
+        next_number = max(
+            (
+                number for item_prefix, year, number, _ in dated_ids
+                if item_prefix == prefix and year == current_year
+            ),
+            default=0,
+        ) + 1
+        return f"{prefix}-{current_year}-{next_number:03d}"
+
+    if numeric_ids:
+        prefix, _, width, _ = max(numeric_ids, key=lambda item: item[3])
+        next_number = max(
+            (number for item_prefix, number, _, _ in numeric_ids if item_prefix == prefix),
+            default=0,
+        ) + 1
+        return f"{prefix}{next_number:0{width}d}"
+
+    return f"LI-{current_year}-001"
+
 
 posts = list_posts()
 
@@ -115,7 +162,18 @@ elif page == "Import CSV":
 elif page == "Add a post":
     st.subheader("Add a post")
     with st.form("add_post_form", clear_on_submit=True):
-        post_id = st.text_input("Post ID", placeholder="For example: LI-2026-003")
+        post_id = st.text_input("Post ID", placeholder="Enter a post ID")
+        suggestion = recommended_post_id(posts)
+        suggestion_label = (
+            "Recommended Post ID based on the last recorded entry"
+            if posts
+            else "Recommended first Post ID"
+        )
+        label_column, value_column = st.columns([2, 1], vertical_alignment="center")
+        with label_column:
+            st.info(suggestion_label)
+        with value_column:
+            st.code(suggestion, language=None)
         publication_date = st.date_input("Publication local date", value=date.today())
         topic = st.text_input("Topic")
         post_text = st.text_area("Post text")
