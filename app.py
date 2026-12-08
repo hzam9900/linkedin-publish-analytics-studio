@@ -42,14 +42,14 @@ def recommended_post_id(existing_posts):
     for post in existing_posts:
         post_id = str(post.get("post_id", "")).strip()
         created_at = post.get("created_at", "")
-        dated_match = re.fullmatch(r"(.+)-(\\d{4})-(\\d+)", post_id)
+        dated_match = re.fullmatch(r"(.+)-(\d{4})-(\d+)", post_id)
         if dated_match:
             dated_ids.append(
                 (dated_match.group(1), int(dated_match.group(2)),
                  int(dated_match.group(3)), created_at)
             )
         else:
-            numeric_match = re.fullmatch(r"(.+?)(\\d+)", post_id)
+            numeric_match = re.fullmatch(r"(.+?)(\d+)", post_id)
             if numeric_match:
                 numeric_ids.append(
                     (numeric_match.group(1), int(numeric_match.group(2)),
@@ -169,7 +169,7 @@ elif page == "Add a post":
             if posts
             else "Recommended first Post ID"
         )
-        label_column, value_column = st.columns([2, 1], vertical_alignment="center")
+        label_column, value_column = st.columns([2, 1])
         with label_column:
             st.info(suggestion_label)
         with value_column:
