@@ -10,8 +10,9 @@ You do not need a Notion export or an existing CSV.
 
 1. Install and run the app using the instructions below.
 2. In the sidebar, choose **Add a post** and enter a post ID, its publication local date, and any post details you want to track.
-3. After publishing, choose **Record a snapshot** and select the missing milestone. Enter the metrics from LinkedIn and save.
-4. Repeat when each milestone is due. **Collection reminders** and **30-day schedule** show pending dates while the app is open.
+3. After publishing, choose **Record a snapshot** and select the missing milestone. Enter the metrics from LinkedIn, including the in-network and out-of-network percentages, add any snapshot note, and save.
+4. Core interactions and core engagement rate are calculated automatically. To correct a saved row later, use **Overview → Recent snapshots → Edit snapshot**.
+5. Repeat when each milestone is due. **Collection reminders** and **30-day schedule** show pending dates while the app is open.
 
 The planned milestones are **Initial snapshot**, **24 hours**, **72 hours**, **7 days**, and **30 days**. These use calendar days from the publication local date. The 72-hour milestone is day 3; the 30-day date is publication date + 30 calendar days, not one month later.
 
@@ -59,20 +60,32 @@ To stop the app, return to the terminal and press Ctrl+C.
 
 GitHub explains [how forks work](https://docs.github.com/en/pull-requests/reference/forks) and [how to create a fork](https://docs.github.com/en/pull-requests/how-tos/work-with-forks/fork-a-repo).
 
-## Current features
+## First MVP features
 
-- Add posts manually and record their local publication dates.
-- Import a single CSV using the supported format in the import guide.
-- Record missing snapshots from a dropdown showing snapshot ID, due date, and interval.
-- View overdue and upcoming collection reminders while the app is open; these are not desktop notifications.
-- View saved posts and snapshots.
-- Calculate the 30-day collection date as publication local date + 30 calendar days.
+- Add and edit posts, including the post ID and LinkedIn URL; delete a post with its snapshots after confirming.
+- Import one prepared CSV, or enter posts and snapshots manually.
+- Record missing milestones and edit saved snapshots without creating duplicate rows.
+- Enter impressions, reach, reactions, comments, reposts, saves, sends, profile views, new followers, clicks, in-network percentage, out-of-network percentage, and snapshot notes.
+- Calculate core interactions and core engagement rate automatically.
+- Flag missing or inconsistent network percentages and incomplete core metrics.
+- Compare posts at the same milestone with filters for publication date, topic, and post.
+- Download posts and snapshot CSVs, or a complete SQLite backup.
 
-The app is an early local version. Charts, editing and deleting records, database backup, and CSV export are planned follow-up features.
+## Metric definitions
 
-## Privacy
+- **Core interactions** = reactions + comments + reposts.
+- **Core engagement rate** = core interactions ÷ impressions × 100.
+- Both core metrics are recalculated when you import, add, or edit a snapshot. The app leaves core interactions blank until reactions, comments, and reposts are all entered; it leaves the rate blank until impressions are greater than zero.
+- In-network and out-of-network values are percentages of impressions, not raw view counts. The app flags a split when either value is missing or the two values do not total approximately 100% (within one percentage point).
 
-Keep real analytics, SQLite files, exports, post text, and media out of this public repository. Store those in the app's private local data folder. The .gitignore excludes common local database and data paths. Use synthetic records in examples and tests.
+The app is a local first MVP. It does not connect to LinkedIn or provide automatic desktop notifications.
+
+## Backups and privacy
+
+The SQLite database is stored outside the repository at
+%USERPROFILE%/LinkedInAnalyticsPrivate/analytics.db on Windows. **Backup & export** provides a full SQLite backup and readable CSV exports. The SQLite backup contains private posts, metrics, notes, URLs, and local media paths; store it privately. To restore it, stop Streamlit, save a copy of the current database elsewhere, and replace the local analytics.db with the backup.
+
+Keep real analytics, SQLite files, exports, post text, and media out of this public repository. The .gitignore excludes common local database and data paths. Use synthetic records in examples and tests.
 
 ## Scheduling helper
 
