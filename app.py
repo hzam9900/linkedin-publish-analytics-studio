@@ -7,6 +7,7 @@ import streamlit as st
 from database import (
     add_post,
     add_snapshot,
+    calculate_core_metrics,
     delete_post,
     import_notion_csv,
     initialize_database,
@@ -94,9 +95,25 @@ SNAPSHOT_METRIC_SPECS = (
     ("clicks", "Clicks", "count"),
     ("in_network_pct", "In-network impressions (%)", "percentage"),
     ("out_of_network_pct", "Out-of-network impressions (%)", "percentage"),
-    ("core_interactions", "Core interactions", "count"),
-    ("core_engagement_rate", "Core engagement rate (%)", "rate"),
 )
+
+
+def core_metrics_summary(values):
+    """Explain the calculated core metrics for a saved snapshot."""
+    core_interactions, core_engagement_rate = calculate_core_metrics(values)
+    if core_interactions is None:
+        return (
+            "Core metrics need reactions, comments, and reposts before they can be calculated."
+        )
+    if core_engagement_rate is None:
+        return (
+            f"Core interactions: {core_interactions}; core engagement rate needs "
+            "a positive impressions value."
+        )
+    return (
+        f"Core interactions: {core_interactions}; "
+        f"core engagement rate: {core_engagement_rate:.2f}%."
+    )
 
 
 def render_snapshot_metrics(existing=None, widget_prefix="snapshot"):
@@ -126,15 +143,6 @@ def render_snapshot_metrics(existing=None, widget_prefix="snapshot"):
                     format="%.1f",
                     key=widget_key,
                     help="Enter the percentage from LinkedIn, not a count of views.",
-                )
-            else:
-                metrics[key] = st.number_input(
-                    label,
-                    min_value=0.0,
-                    step=0.01,
-                    value=value,
-                    format="%.2f",
-                    key=widget_key,
                 )
     return metrics
 
@@ -371,6 +379,11 @@ if page == "Overview":
                 f"Milestone: {selected_snapshot['interval']}"
             )
             with st.form(f"edit_snapshot_form_{editing_snapshot_id}"):
+                st.caption(
+                    "Core interactions = reactions + comments + reposts. "
+                    "Core engagement rate = core interactions / impressions x 100. "
+                    "Both are calculated when you save."
+                )
                 edit_collection_date = st.date_input(
                     "Actual collection date",
                     value=date.fromisoformat(
@@ -396,13 +409,14 @@ if page == "Overview":
                     **edit_metrics,
                     "notes": edit_snapshot_notes,
                 }
+                calculated_summary = core_metrics_summary(values)
                 try:
                     update_snapshot(editing_snapshot_id, values)
                 except Exception as exc:
                     st.error(f"Could not update the snapshot: {exc}")
                 else:
                     st.session_state["snapshot_management_notice"] = (
-                        f"Updated {snapshot_code_label}."
+                        f"Updated {snapshot_code_label}. {calculated_summary}"
                     )
                     st.session_state.pop("editing_snapshot_id", None)
                     st.rerun()
@@ -539,6 +553,11 @@ elif page == "Record a snapshot":
                 f"Planned collection date: {selected['due_date'].isoformat()}"
             )
             with st.form("snapshot_form", clear_on_submit=True):
+                st.caption(
+                    "Core interactions = reactions + comments + reposts. "
+                    "Core engagement rate = core interactions / impressions x 100. "
+                    "Both are calculated when you save."
+                )
                 collection_date = st.date_input(
                     "Actual collection date",
                     value=selected["due_date"],
@@ -562,13 +581,15 @@ elif page == "Record a snapshot":
                         **metrics,
                         "notes": snapshot_notes,
                     }
+                    calculated_summary = core_metrics_summary(values)
                     try:
                         add_snapshot(selected["post_id"], values)
                     except Exception as exc:
                         st.error(f"Could not save the snapshot: {exc}")
                     else:
                         st.session_state["snapshot_saved_notice"] = (
-                            f"Saved {selected_code} for {collection_date.isoformat()}."
+                            f"Saved {selected_code} for {collection_date.isoformat()}. "
+                            f"{calculated_summary}"
                         )
                         st.rerun()
 
