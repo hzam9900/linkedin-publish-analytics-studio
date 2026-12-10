@@ -44,11 +44,22 @@ Use these exact, case-sensitive headers. Unrecognized columns are ignored.
 | clicks | Clicks |
 | in_network_pct | In-network percentage |
 | out_of_network_pct | Out-of-network percentage |
-| core_interactions | Core interactions |
-| core_engagement_rate | Core engagement rate |
+| core_interactions | Recalculated on import as reactions + comments + reposts. |
+| core_engagement_rate | Recalculated on import as core interactions ÷ impressions × 100. |
 | notes | Notes for this snapshot |
 
 The current importer does not map topic, post-level learning notes, image/media files, or arbitrary extra columns. Keep those in your source records; add support in the app before relying on the CSV import to bring them across.
+
+## Metric calculations and data checks
+
+The importer and manual snapshot forms calculate these derived values from raw snapshot metrics:
+
+- **Core interactions** = reactions + comments + reposts.
+- **Core engagement rate** = core interactions ÷ impressions × 100.
+
+All three interaction counts must be present before core interactions are calculated. Impressions must be greater than zero before the rate is calculated. Any supplied core_interactions or core_engagement_rate CSV values are replaced with the calculated values.
+
+Enter in-network and out-of-network percentages as percentage values (for example, 70 and 30), not as view counts. When both are available, they should total approximately 100%. The app flags missing values or totals outside a one-percentage-point tolerance; it does not change the entered values.
 
 For a planned snapshot that has not been collected yet, include its row with the correct snapshot_id, post_id, collection_date, and interval, and leave metric cells blank. This lets the app show the missing milestone for collection. Enter a numeric zero only when the measured value was actually zero; blank means not collected / unknown.
 
