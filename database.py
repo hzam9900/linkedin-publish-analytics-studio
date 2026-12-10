@@ -200,6 +200,13 @@ def import_notion_csv(file_bytes: bytes) -> dict[str, int]:
     if not rows:
         raise ValueError("No snapshot rows with both snapshot_id and post_id were found.")
 
+    # Recalculate derived metrics from the raw measures so imported, added, and
+    # edited snapshots all follow the same definition.
+    for row in rows:
+        row["core_interactions"], row["core_engagement_rate"] = (
+            calculate_core_metrics(row)
+        )
+
     with connect() as connection:
         for post_id, post in post_info.items():
             connection.execute(
