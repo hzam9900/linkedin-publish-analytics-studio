@@ -1,13 +1,17 @@
 """Local Streamlit interface for LinkedIn post and snapshot records."""
+import csv
+import io
 import re
 from datetime import date, timedelta
 
+import pandas as pd
 import streamlit as st
 
 from database import (
     add_post,
     add_snapshot,
     calculate_core_metrics,
+    database_backup_bytes,
     delete_post,
     import_notion_csv,
     initialize_database,
@@ -32,6 +36,8 @@ page = st.sidebar.radio(
         "Add a post",
         "Record a snapshot",
         "Collection reminders",
+        "Performance analysis",
+        "Backup & export",
         "30-day schedule",
     ],
 )
@@ -116,6 +122,41 @@ def core_metrics_summary(values):
     )
 
 
+def network_split_status(in_network_pct, out_of_network_pct):
+    """Describe whether the network distribution is present and plausible."""
+    if in_network_pct is None and out_of_network_pct is None:
+        return "Missing"
+    if in_network_pct is None or out_of_network_pct is None:
+        return "Incomplete"
+    if not (0 <= in_network_pct <= 100 and 0 <= out_of_network_pct <= 100):
+        return "Out of range"
+    total = float(in_network_pct) + float(out_of_network_pct)
+    if abs(total - 100) <= 1:
+        return "OK"
+    return f"Check total ({total:.1f}%)"
+
+
+def core_metrics_status(core_interactions, core_engagement_rate):
+    if core_interactions is None:
+        return "Needs reactions/comments/reposts"
+    if core_engagement_rate is None:
+        return "Needs impressions"
+    return "OK"
+
+
+def csv_bytes(records, fieldnames):
+    output = io.StringIO(newline="")
+    writer = csv.DictWriter(
+        output,
+        fieldnames=fieldnames,
+        extrasaction="ignore",
+        lineterminator="\n",
+    )
+    writer.writeheader()
+    writer.writerows(records)
+    return output.getvalue().encode("utf-8-sig")
+
+
 def render_snapshot_metrics(existing=None, widget_prefix="snapshot"):
     """Render all manually tracked metrics, leaving unavailable values blank."""
     existing = existing or {}
@@ -148,6 +189,7 @@ def render_snapshot_metrics(existing=None, widget_prefix="snapshot"):
 
 
 posts = list_posts()
+posts_by_id = {post["post_id"]: post for post in posts}
 
 if page == "Overview":
     st.subheader("Posts")
@@ -335,13 +377,60 @@ if page == "Overview":
                     "Clicks": item["clicks"],
                     "Core interactions": item["core_interactions"],
                     "Core engagement rate (%)": item["core_engagement_rate"],
+                    "Core metrics check": core_metrics_status(
+                        item["core_interactions"], item["core_engagement_rate"]
+                    ),
                     "Notes": item["notes"],
+                    "Network split check": network_split_status(
+                        item["in_network_pct"], item["out_of_network_pct"]
+                    ),
                 }
                 for item in snapshots
             ],
             use_container_width=True,
             hide_index=True,
         )
+
+        quality_issues = [
+            item for item in snapshots
+            if network_split_status(
+                item["in_network_pct"], item["out_of_network_pct"]
+            ) != "OK"
+            or core_metrics_status(
+                item["core_interactions"], item["core_engagement_rate"]
+            ) != "OK"
+        ]
+        if quality_issues:
+            st.warning(
+                f"{len(quality_issues)} snapshot(s) need a data-quality review. "
+                "Missing values are left blank, not treated as zero."
+            )
+            with st.expander("Review flagged snapshots"):
+                st.dataframe(
+                    [
+                        {
+                            "Snapshot ID": item["source_snapshot_id"]
+                            or snapshot_code(item["post_id"], item["interval"]),
+                            "Post ID": item["post_id"],
+                            "Interval": item["interval"],
+                            "Network split": network_split_status(
+                                item["in_network_pct"], item["out_of_network_pct"]
+                            ),
+                            "Core metrics": core_metrics_status(
+                                item["core_interactions"],
+                                item["core_engagement_rate"],
+                            ),
+                        }
+                        for item in quality_issues
+                    ],
+                    use_container_width=True,
+                    hide_index=True,
+                )
+        else:
+            st.caption(
+                "Data checks passed: network percentages are complete and total "
+                "approximately 100%; core metrics are calculated."
+            )
 
         st.markdown("#### Manage a snapshot")
         def snapshot_option_label(snapshot_id):
@@ -624,6 +713,273 @@ elif page == "Collection reminders":
         st.dataframe(reminders, use_container_width=True, hide_index=True)
     else:
         st.success("No missing collection milestones.")
+
+elif page == "Performance analysis":
+    st.subheader("Compare post performance")
+    analysis_snapshots = list_snapshots()
+    posts_by_id = {post["post_id"]: post for post in posts}
+    if not analysis_snapshots:
+        st.info("Record or import snapshots before comparing performance.")
+    else:
+        milestone_order = {
+            "Initial snapshot": 0,
+            "24 hours": 1,
+            "72 hours": 2,
+            "7 days": 3,
+            "30 days": 4,
+        }
+        available_intervals = sorted(
+            {item["interval"] for item in analysis_snapshots},
+            key=lambda value: milestone_order.get(value, 99),
+        )
+        metric_labels = {
+            "Impressions": "impressions",
+            "Reach": "reach",
+            "Reactions": "reactions",
+            "Comments": "comments",
+            "Reposts": "reposts",
+            "Saves": "saves",
+            "Sends": "sends",
+            "Profile views": "profile_views",
+            "New followers": "new_followers",
+            "Clicks": "clicks",
+            "In-network impressions (%)": "in_network_pct",
+            "Out-of-network impressions (%)": "out_of_network_pct",
+            "Core interactions": "core_interactions",
+            "Core engagement rate (%)": "core_engagement_rate",
+        }
+        publication_dates = [
+            date.fromisoformat(post["publication_local_date"])
+            for post in posts
+            if post["post_id"] in {item["post_id"] for item in analysis_snapshots}
+        ]
+        topics = sorted(
+            {
+                post["topic"].strip() or "Uncategorized"
+                for post in posts
+                if post["post_id"] in {item["post_id"] for item in analysis_snapshots}
+            }
+        )
+        post_ids = sorted(
+            {item["post_id"] for item in analysis_snapshots}
+        )
+
+        interval_column, metric_column = st.columns(2)
+        selected_interval = interval_column.selectbox(
+            "Compare at the same snapshot milestone",
+            available_intervals,
+        )
+        selected_metric_label = metric_column.selectbox(
+            "Metric to compare",
+            list(metric_labels),
+            index=list(metric_labels).index("Core engagement rate (%)"),
+        )
+
+        topic_column, post_column = st.columns(2)
+        selected_topics = topic_column.multiselect(
+            "Topics",
+            topics,
+            default=topics,
+            help="Leave all topics selected to compare every topic.",
+        )
+        selected_post_ids = post_column.multiselect(
+            "Posts",
+            post_ids,
+            default=post_ids,
+        )
+
+        start_column, end_column = st.columns(2)
+        min_publication_date = min(publication_dates)
+        max_publication_date = max(publication_dates)
+        start_date = start_column.date_input(
+            "Publication date from",
+            value=min_publication_date,
+            min_value=min_publication_date,
+            max_value=max_publication_date,
+        )
+        end_date = end_column.date_input(
+            "Publication date through",
+            value=max_publication_date,
+            min_value=min_publication_date,
+            max_value=max_publication_date,
+        )
+
+        if start_date > end_date:
+            st.error("The start date must be on or before the end date.")
+        else:
+            metric_key = metric_labels[selected_metric_label]
+            chart_rows = []
+            for item in analysis_snapshots:
+                post = posts_by_id.get(item["post_id"])
+                if post is None:
+                    continue
+                publication_date = date.fromisoformat(
+                    post["publication_local_date"]
+                )
+                topic = post["topic"].strip() or "Uncategorized"
+                value = item.get(metric_key)
+                if (
+                    item["interval"] == selected_interval
+                    and start_date <= publication_date <= end_date
+                    and topic in selected_topics
+                    and item["post_id"] in selected_post_ids
+                    and value is not None
+                ):
+                    chart_rows.append(
+                        {
+                            "Post ID": item["post_id"],
+                            "Topic": topic,
+                            "Publication date": publication_date.isoformat(),
+                            "Metric value": value,
+                            "Collected": item["collection_date"],
+                        }
+                    )
+
+            if not chart_rows:
+                st.info(
+                    "No recorded values match these filters. Missing metrics "
+                    "are excluded rather than plotted as zero."
+                )
+            else:
+                chart_data = pd.DataFrame(chart_rows).sort_values(
+                    "Metric value",
+                    ascending=False,
+                )
+                count_column, median_column, highest_column = st.columns(3)
+                count_column.metric("Posts compared", chart_data["Post ID"].nunique())
+                median_column.metric(
+                    "Median",
+                    f"{chart_data['Metric value'].median():,.2f}",
+                )
+                highest_column.metric(
+                    "Highest",
+                    f"{chart_data['Metric value'].max():,.2f}",
+                )
+                st.bar_chart(
+                    chart_data.set_index("Post ID")["Metric value"]
+                )
+                st.dataframe(
+                    chart_data,
+                    use_container_width=True,
+                    hide_index=True,
+                )
+                st.caption(
+                    f"Showing {selected_metric_label.lower()} for "
+                    f"{selected_interval.lower()}. The date filter uses each "
+                    "post's publication date."
+                )
+
+elif page == "Backup & export":
+    st.subheader("Back up and export your local records")
+    st.warning(
+        "These files contain private post text, performance metrics, notes, URLs, "
+        "and local media paths. Keep them private and do not upload them to the "
+        "public GitHub repository."
+    )
+
+    post_export_fields = (
+        "post_id",
+        "publication_local_date",
+        "topic",
+        "post_text",
+        "notes",
+        "media_path",
+        "post_url",
+        "created_at",
+    )
+    post_export_rows = [
+        {field: post.get(field, "") for field in post_export_fields}
+        for post in posts
+    ]
+
+    snapshot_export_fields = (
+        "snapshot_id",
+        "post_id",
+        "collection_date",
+        "interval",
+        "post_url",
+        "impressions",
+        "in_network_pct",
+        "out_of_network_pct",
+        "reach",
+        "reactions",
+        "comments",
+        "reposts",
+        "saves",
+        "sends",
+        "prof_views",
+        "new_follow",
+        "clicks",
+        "core_interactions",
+        "core_engagement_rate",
+        "notes",
+        "Post Content (Text)",
+    )
+    snapshot_export_rows = []
+    for item in list_snapshots():
+        post = posts_by_id.get(item["post_id"], {})
+        snapshot_export_rows.append(
+            {
+                "snapshot_id": (
+                    item["source_snapshot_id"]
+                    or snapshot_code(item["post_id"], item["interval"])
+                ),
+                "post_id": item["post_id"],
+                "collection_date": item["collection_date"],
+                "interval": item["interval"],
+                "post_url": post.get("post_url", ""),
+                "impressions": item["impressions"],
+                "in_network_pct": item["in_network_pct"],
+                "out_of_network_pct": item["out_of_network_pct"],
+                "reach": item["reach"],
+                "reactions": item["reactions"],
+                "comments": item["comments"],
+                "reposts": item["reposts"],
+                "saves": item["saves"],
+                "sends": item["sends"],
+                "prof_views": item["profile_views"],
+                "new_follow": item["new_followers"],
+                "clicks": item["clicks"],
+                "core_interactions": item["core_interactions"],
+                "core_engagement_rate": item["core_engagement_rate"],
+                "notes": item["notes"],
+                "Post Content (Text)": (
+                    post.get("post_text", "")
+                    if item["interval"].lower().startswith("initial")
+                    else ""
+                ),
+            }
+        )
+
+    sqlite_backup = database_backup_bytes()
+    sqlite_column, csv_column = st.columns(2)
+    with sqlite_column:
+        st.download_button(
+            "Download complete SQLite backup",
+            data=sqlite_backup,
+            file_name=f"LinkedInAnalyticsBackup_{date.today().isoformat()}.db",
+            mime="application/vnd.sqlite3",
+            help="A full copy of the local database; use this to restore all records.",
+        )
+    with csv_column:
+        st.download_button(
+            "Download snapshot CSV",
+            data=csv_bytes(snapshot_export_rows, snapshot_export_fields),
+            file_name=f"LinkedInAnalyticsSnapshots_{date.today().isoformat()}.csv",
+            mime="text/csv",
+        )
+        st.download_button(
+            "Download posts CSV",
+            data=csv_bytes(post_export_rows, post_export_fields),
+            file_name=f"LinkedInAnalyticsPosts_{date.today().isoformat()}.csv",
+            mime="text/csv",
+        )
+
+    st.caption(
+        "For a complete restore, stop the app and replace its local analytics.db "
+        "with the downloaded SQLite backup. The two CSVs are convenient for review "
+        "or spreadsheet analysis."
+    )
 
 else:
     st.subheader("30-day collection schedule")
