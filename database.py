@@ -352,8 +352,36 @@ def delete_post(post_id: str) -> None:
             raise ValueError(f"No post found with ID {post_id.strip()}.")
 
 
+def calculate_core_metrics(
+    values: dict[str, Any],
+) -> tuple[int | None, float | None]:
+    """Calculate core interactions and their rate from a snapshot's raw metrics.
+
+    Core interactions are reactions + comments + reposts. The rate is those
+    interactions divided by impressions, expressed as a percentage.
+    """
+    interaction_fields = ("reactions", "comments", "reposts")
+    if any(values.get(field) is None for field in interaction_fields):
+        return None, None
+
+    core_interactions = sum(int(values[field]) for field in interaction_fields)
+    impressions = values.get("impressions")
+    if impressions is None or float(impressions) <= 0:
+        return core_interactions, None
+
+    core_engagement_rate = core_interactions / float(impressions) * 100
+    return core_interactions, core_engagement_rate
+
+
 def add_snapshot(post_id: str, values: dict[str, Any]) -> None:
     from scheduling import snapshot_code
+
+    core_interactions, core_engagement_rate = calculate_core_metrics(values)
+    values = {
+        **values,
+        "core_interactions": core_interactions,
+        "core_engagement_rate": core_engagement_rate,
+    }
 
     fields = (
         "collection_date", "interval", "impressions", "reach", "reactions",
@@ -418,6 +446,12 @@ def add_snapshot(post_id: str, values: dict[str, Any]) -> None:
 
 def update_snapshot(snapshot_id: int, values: dict[str, Any]) -> None:
     """Update editable metrics and notes for one saved snapshot."""
+    core_interactions, core_engagement_rate = calculate_core_metrics(values)
+    values = {
+        **values,
+        "core_interactions": core_interactions,
+        "core_engagement_rate": core_engagement_rate,
+    }
     fields = (
         "collection_date", "impressions", "reach", "reactions", "comments",
         "reposts", "saves", "sends", "profile_views", "new_followers", "clicks",
