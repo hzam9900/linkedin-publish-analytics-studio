@@ -5,6 +5,7 @@ import csv
 import io
 import os
 import sqlite3
+import tempfile
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -16,6 +17,24 @@ DEFAULT_DB_PATH = Path.home() / "LinkedInAnalyticsPrivate" / "analytics.db"
 def database_path() -> Path:
     configured = os.environ.get("LINKEDIN_ANALYTICS_DB")
     return Path(configured).expanduser() if configured else DEFAULT_DB_PATH
+
+
+def database_backup_bytes() -> bytes:
+    """Create a consistent, portable SQLite backup without changing the live DB."""
+    source_path = database_path()
+    if not source_path.is_file():
+        raise FileNotFoundError(f"No local database found at {source_path}.")
+
+    with tempfile.TemporaryDirectory(prefix="linkedin-analytics-backup-") as temp_dir:
+        backup_path = Path(temp_dir) / "analytics.db"
+        source = sqlite3.connect(source_path)
+        destination = sqlite3.connect(backup_path)
+        try:
+            source.backup(destination)
+        finally:
+            destination.close()
+            source.close()
+        return backup_path.read_bytes()
 
 
 @contextmanager
