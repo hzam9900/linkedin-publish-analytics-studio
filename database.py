@@ -244,15 +244,24 @@ def add_post(
     topic: str = "",
     notes: str = "",
     media_path: str = "",
+    post_url: str = "",
 ) -> None:
     with connect() as connection:
         connection.execute(
             """
             INSERT INTO posts
-                (post_id, publication_local_date, post_text, topic, notes, media_path)
-            VALUES (?, ?, ?, ?, ?, ?)
+                (post_id, publication_local_date, post_text, topic, notes, media_path, post_url)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
-            (post_id.strip(), publication_local_date, post_text, topic, notes, media_path),
+            (
+                post_id.strip(),
+                publication_local_date,
+                post_text,
+                topic,
+                notes,
+                media_path,
+                post_url,
+            ),
         )
 
 
@@ -265,6 +274,7 @@ def update_post(
     notes: str = "",
     media_path: str = "",
     new_post_id: str | None = None,
+    post_url: str = "",
 ) -> None:
     """Update a post, optionally changing its ID while preserving snapshots."""
     old_id = post_id.strip()
@@ -288,7 +298,7 @@ def update_post(
             """
             UPDATE posts
             SET post_id = ?, publication_local_date = ?, post_text = ?,
-                topic = ?, notes = ?, media_path = ?
+                topic = ?, notes = ?, media_path = ?, post_url = ?
             WHERE post_id = ?
             """,
             (
@@ -298,6 +308,7 @@ def update_post(
                 topic,
                 notes,
                 media_path,
+                post_url,
                 old_id,
             ),
         )
@@ -347,7 +358,8 @@ def add_snapshot(post_id: str, values: dict[str, Any]) -> None:
     fields = (
         "collection_date", "interval", "impressions", "reach", "reactions",
         "comments", "reposts", "saves", "sends", "profile_views",
-        "new_followers", "clicks", "notes",
+        "new_followers", "clicks", "in_network_pct", "out_of_network_pct",
+        "core_interactions", "core_engagement_rate", "notes",
     )
     metric_fields = (
         "impressions", "reach", "reactions", "comments", "reposts", "saves",
@@ -404,7 +416,27 @@ def add_snapshot(post_id: str, values: dict[str, Any]) -> None:
             )
 
 
-def list_snapshots(post_id: str | None = None) -> list[dict[str, Any]]:
+def update_snapshot(snapshot_id: int, values: dict[str, Any]) -> None:
+    """Update editable metrics and notes for one saved snapshot."""
+    fields = (
+        "collection_date", "impressions", "reach", "reactions", "comments",
+        "reposts", "saves", "sends", "profile_views", "new_followers", "clicks",
+        "in_network_pct", "out_of_network_pct", "core_interactions",
+        "core_engagement_rate", "notes",
+    )
+    assignments = ", ".join(f"{field} = ?" for field in fields)
+    parameters = tuple(values.get(field) for field in fields)
+
+    with connect() as connection:
+        result = connection.execute(
+            f"UPDATE snapshots SET {assignments} WHERE snapshot_id = ?",
+            (*parameters, snapshot_id),
+        )
+        if result.rowcount == 0:
+            raise ValueError(f"No snapshot found with database ID {snapshot_id}.")
+
+
+def list_snapshots(post_id: str | None = None):
     query = """
         SELECT s.*, p.publication_local_date
         FROM snapshots s
