@@ -13,6 +13,7 @@ from database import (
     list_posts,
     list_snapshots,
     update_post,
+    update_snapshot,
 )
 from scheduling import missing_snapshot_schedule, snapshot_code
 
@@ -80,6 +81,64 @@ def recommended_post_id(existing_posts):
     return f"LI-{current_year}-001"
 
 
+SNAPSHOT_METRIC_SPECS = (
+    ("impressions", "Impressions", "count"),
+    ("reach", "Reach", "count"),
+    ("reactions", "Reactions", "count"),
+    ("comments", "Comments", "count"),
+    ("reposts", "Reposts", "count"),
+    ("saves", "Saves", "count"),
+    ("sends", "Sends", "count"),
+    ("profile_views", "Profile views", "count"),
+    ("new_followers", "New followers", "count"),
+    ("clicks", "Clicks", "count"),
+    ("in_network_pct", "In-network impressions (%)", "percentage"),
+    ("out_of_network_pct", "Out-of-network impressions (%)", "percentage"),
+    ("core_interactions", "Core interactions", "count"),
+    ("core_engagement_rate", "Core engagement rate (%)", "rate"),
+)
+
+
+def render_snapshot_metrics(existing=None, widget_prefix="snapshot"):
+    """Render all manually tracked metrics, leaving unavailable values blank."""
+    existing = existing or {}
+    columns = st.columns(3)
+    metrics = {}
+    for index, (key, label, kind) in enumerate(SNAPSHOT_METRIC_SPECS):
+        with columns[index % len(columns)]:
+            value = existing.get(key)
+            widget_key = f"{widget_prefix}_{key}"
+            if kind == "count":
+                metrics[key] = st.number_input(
+                    label,
+                    min_value=0,
+                    step=1,
+                    value=value,
+                    key=widget_key,
+                )
+            elif kind == "percentage":
+                metrics[key] = st.number_input(
+                    label,
+                    min_value=0.0,
+                    max_value=100.0,
+                    step=0.1,
+                    value=value,
+                    format="%.1f",
+                    key=widget_key,
+                    help="Enter the percentage from LinkedIn, not a count of views.",
+                )
+            else:
+                metrics[key] = st.number_input(
+                    label,
+                    min_value=0.0,
+                    step=0.01,
+                    value=value,
+                    format="%.2f",
+                    key=widget_key,
+                )
+    return metrics
+
+
 posts = list_posts()
 
 if page == "Overview":
@@ -99,6 +158,7 @@ if page == "Overview":
                         "Post ID": post["post_id"],
                         "Publication date": post["publication_local_date"],
                         "Topic": post["topic"],
+                        "Post URL": post["post_url"],
                         "Snapshots": post["snapshot_count"],
                     }
                     for post in posts
@@ -163,6 +223,11 @@ if page == "Overview":
                     value=selected_post["media_path"],
                     key=f"edit_media_path_{editing_post_id}",
                 )
+                edit_post_url = st.text_input(
+                    "LinkedIn post URL (optional)",
+                    value=selected_post["post_url"],
+                    key=f"edit_post_url_{editing_post_id}",
+                )
                 save_edits = st.form_submit_button("Save post details")
             if save_edits:
                 try:
@@ -174,6 +239,7 @@ if page == "Overview":
                         edit_notes,
                         edit_media_path,
                         new_post_id=edit_post_id,
+                        post_url=edit_post_url,
                     )
                 except Exception as exc:
                     st.error(f"Could not update the post: {exc}")
@@ -231,25 +297,121 @@ if page == "Overview":
                     st.rerun()
 
     st.subheader("Recent snapshots")
+    snapshot_notice = st.session_state.pop("snapshot_management_notice", None)
+    if snapshot_notice:
+        st.success(snapshot_notice)
     snapshots = list_snapshots()
     if snapshots:
+        snapshot_by_id = {item["snapshot_id"]: item for item in snapshots}
         st.dataframe(
             [
                 {
+                    "Snapshot ID": (
+                        item["source_snapshot_id"]
+                        or snapshot_code(item["post_id"], item["interval"])
+                    ),
                     "Post ID": item["post_id"],
                     "Collected": item["collection_date"],
                     "Interval": item["interval"],
                     "Impressions": item["impressions"],
+                    "In-network (%)": item["in_network_pct"],
+                    "Out-of-network (%)": item["out_of_network_pct"],
                     "Reach": item["reach"],
                     "Reactions": item["reactions"],
                     "Comments": item["comments"],
                     "Reposts": item["reposts"],
+                    "Saves": item["saves"],
+                    "Sends": item["sends"],
+                    "Profile views": item["profile_views"],
+                    "New followers": item["new_followers"],
+                    "Clicks": item["clicks"],
+                    "Core interactions": item["core_interactions"],
+                    "Core engagement rate (%)": item["core_engagement_rate"],
+                    "Notes": item["notes"],
                 }
                 for item in snapshots
             ],
             use_container_width=True,
             hide_index=True,
         )
+
+        st.markdown("#### Manage a snapshot")
+        def snapshot_option_label(snapshot_id):
+            item = snapshot_by_id[snapshot_id]
+            code = item["source_snapshot_id"] or snapshot_code(
+                item["post_id"], item["interval"]
+            )
+            return (
+                f"{code} — {item['post_id']} — "
+                f"{item['collection_date']} ({item['interval']})"
+            )
+
+        selected_snapshot_id = st.selectbox(
+            "Select snapshot to edit",
+            list(snapshot_by_id),
+            format_func=snapshot_option_label,
+            key="selected_snapshot_to_edit",
+        )
+        if st.button("Edit snapshot", key="edit_selected_snapshot"):
+            st.session_state["editing_snapshot_id"] = selected_snapshot_id
+
+        editing_snapshot_id = st.session_state.get("editing_snapshot_id")
+        selected_snapshot = snapshot_by_id.get(editing_snapshot_id)
+        if selected_snapshot:
+            snapshot_code_label = (
+                selected_snapshot["source_snapshot_id"]
+                or snapshot_code(
+                    selected_snapshot["post_id"],
+                    selected_snapshot["interval"],
+                )
+            )
+            st.markdown(f"#### Edit {snapshot_code_label}")
+            st.caption(
+                f"Post: {selected_snapshot['post_id']} · "
+                f"Milestone: {selected_snapshot['interval']}"
+            )
+            with st.form(f"edit_snapshot_form_{editing_snapshot_id}"):
+                edit_collection_date = st.date_input(
+                    "Actual collection date",
+                    value=date.fromisoformat(
+                        selected_snapshot["collection_date"]
+                    ),
+                    key=f"edit_collection_date_{editing_snapshot_id}",
+                )
+                edit_metrics = render_snapshot_metrics(
+                    selected_snapshot,
+                    widget_prefix=f"edit_snapshot_{editing_snapshot_id}",
+                )
+                edit_snapshot_notes = st.text_area(
+                    "Snapshot notes",
+                    value=selected_snapshot["notes"],
+                    key=f"edit_snapshot_notes_{editing_snapshot_id}",
+                )
+                save_snapshot_edits = st.form_submit_button(
+                    "Save snapshot changes"
+                )
+            if save_snapshot_edits:
+                values = {
+                    "collection_date": edit_collection_date.isoformat(),
+                    **edit_metrics,
+                    "notes": edit_snapshot_notes,
+                }
+                try:
+                    update_snapshot(editing_snapshot_id, values)
+                except Exception as exc:
+                    st.error(f"Could not update the snapshot: {exc}")
+                else:
+                    st.session_state["snapshot_management_notice"] = (
+                        f"Updated {snapshot_code_label}."
+                    )
+                    st.session_state.pop("editing_snapshot_id", None)
+                    st.rerun()
+            if st.button(
+                "Cancel snapshot editing",
+                key=f"cancel_snapshot_edit_{editing_snapshot_id}",
+            ):
+                st.session_state.pop("editing_snapshot_id", None)
+                st.rerun()
     else:
         st.info("Snapshots will appear here after import or manual entry.")
 
@@ -314,6 +476,7 @@ elif page == "Add a post":
             "Local media path (optional)",
             help="Keep media files in your private data folder, outside the GitHub project.",
         )
+        post_url = st.text_input("LinkedIn post URL (optional)")
         submitted = st.form_submit_button("Save post")
     if submitted:
         if not post_id.strip():
@@ -327,6 +490,7 @@ elif page == "Add a post":
                     topic,
                     notes,
                     media_path,
+                    post_url=post_url,
                 )
             except Exception as exc:
                 st.error(f"Could not save the post: {exc}")
@@ -380,43 +544,33 @@ elif page == "Record a snapshot":
                     value=selected["due_date"],
                     key=f"collection_date_{selected_code}",
                 )
-                cols = st.columns(3)
-                metrics = {}
-                fields = [
-                    ("impressions", "Impressions"),
-                    ("reach", "Reach"),
-                    ("reactions", "Reactions"),
-                    ("comments", "Comments"),
-                    ("reposts", "Reposts"),
-                    ("saves", "Saves"),
-                    ("sends", "Sends"),
-                    ("profile_views", "Profile views"),
-                    ("new_followers", "New followers"),
-                    ("clicks", "Clicks"),
-                ]
-                for index, (key, label) in enumerate(fields):
-                    with cols[index % len(cols)]:
-                        metrics[key] = st.number_input(
-                            label, min_value=0, step=1, value=0
-                        )
-                snapshot_notes = st.text_area("Snapshot notes")
+                metrics = render_snapshot_metrics(
+                    widget_prefix=f"new_snapshot_{selected_code}"
+                )
+                snapshot_notes = st.text_area(
+                    "Snapshot notes",
+                    key=f"new_snapshot_notes_{selected_code}",
+                )
                 submitted = st.form_submit_button("Save snapshot")
             if submitted:
-                values = {
-                    "collection_date": collection_date.isoformat(),
-                    "interval": selected["interval"],
-                    **metrics,
-                    "notes": snapshot_notes,
-                }
-                try:
-                    add_snapshot(selected["post_id"], values)
-                except Exception as exc:
-                    st.error(f"Could not save the snapshot: {exc}")
+                if not any(value is not None for value in metrics.values()):
+                    st.error("Enter at least one metric before saving this snapshot.")
                 else:
-                    st.session_state["snapshot_saved_notice"] = (
-                        f"Saved {selected_code} for {collection_date.isoformat()}."
-                    )
-                    st.rerun()
+                    values = {
+                        "collection_date": collection_date.isoformat(),
+                        "interval": selected["interval"],
+                        **metrics,
+                        "notes": snapshot_notes,
+                    }
+                    try:
+                        add_snapshot(selected["post_id"], values)
+                    except Exception as exc:
+                        st.error(f"Could not save the snapshot: {exc}")
+                    else:
+                        st.session_state["snapshot_saved_notice"] = (
+                            f"Saved {selected_code} for {collection_date.isoformat()}."
+                        )
+                        st.rerun()
 
 elif page == "Collection reminders":
     st.subheader("Collection reminders")
