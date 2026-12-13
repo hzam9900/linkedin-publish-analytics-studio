@@ -1,20 +1,24 @@
-# Public scheduling data dictionary
+# Scheduling data dictionary
 
-| Field | Type | Meaning | Rule |
-| --- | --- | --- | --- |
-| publication_local_date | datetime.date | Date the post was published in the publisher's local calendar | Input to the schedule; supplied in local calendar time |
-| snapshot_interval | string | Planned collection milestone | Initial snapshot, 24 hours, 72 hours, 7 days, or 30 days |
-| interval_days | integer | Calendar-day offset for a milestone | Initial = 0; 24 hours = 1; 72 hours = 3; 7 days = 7; 30 days = 30 |
-| collection_date | datetime.date | Planned date for collecting a snapshot | publication_local_date + timedelta(days=interval_days) |
-| collection_status | string | State of a scheduled milestone | planned = an automatically created empty placeholder; recorded = metrics entered; pending = explicitly marked Not collected yet. Planned and pending rows store unknown metrics and are excluded from data-quality warnings. Pending rows are excluded from reminders; planned rows remain in reminders until recorded or marked pending. |
+Each post has one scheduled row for each standard milestone.
 
-The 72-hour milestone is three calendar days after the publication local date.
-The 30-day milestone is exactly 30 calendar days after publication, rather
-than the corresponding date one month later.
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `publication_local_date` | date | Publication day in the creator's local calendar. The app does not store posting time. |
+| `interval` | string | `Initial snapshot`, `24 hours`, `72 hours`, `7 days`, or `30 days`. |
+| `collection_date` | date | Planned date for an empty row; actual collection date when metrics are recorded. |
+| `collection_status` | string | `planned` (empty placeholder), `recorded` (metrics entered), or `pending` (marked Not collected yet). |
 
-This repository uses synthetic dates and test examples only. It contains no
-private LinkedIn post text, performance records, identifiers, or images.
+| Milestone | Calendar-day offset | Snapshot code |
+| --- | ---: | --- |
+| Initial snapshot | 0 | S01 |
+| 24 hours | 1 | S02 |
+| 72 hours | 3 | S03 |
+| 7 days | 7 | S04 |
+| 30 days | 30 | S05 |
 
-When a post is created, the app creates five scheduled snapshot rows: Initial snapshot (day 0), 24 hours (day 1), 72 hours (day 3), 7 days, and 30 days. Existing posts receive any missing rows when the app starts. Recorded analytics and explicitly pending snapshots are preserved.
+Dates are calculated as `publication_local_date + interval_days`. Thirty days means 30 calendar days, not one month.
 
-A pending snapshot marks a planned collection attempt that was not captured (for example, the user was unavailable or LinkedIn analytics were not visible). Edit it to Recorded and enter the actual metrics later. Blank metric inputs remain blank; zero is reserved for an actual reported zero.
+New posts receive all five rows. Missing rows for existing posts are created when the app starts. Planned rows appear in reminders and are excluded from metric-quality warnings. Pending rows are excluded from reminders and warnings, and can be edited later.
+
+This public repository uses fictional examples only. Keep real LinkedIn content, metrics, exports, and media in your private local data.

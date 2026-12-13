@@ -1,7 +1,17 @@
-# Private local records and media
+# Private local exports, backups, databases, and media
+*.csv
+*.xls
+*.xlsx
+*.zip
 *.db
+*.db-*
 *.sqlite
+*.sqlite-*
 *.sqlite3
+*.sqlite3-*
+exports/
+private_exports/
+private_media/
 data/
 private_data/
 LinkedInAnalyticsPrivate/

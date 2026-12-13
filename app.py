@@ -14,7 +14,7 @@ from database import (
     calculate_core_metrics,
     database_backup_bytes,
     delete_post,
-    import_notion_csv,
+    import_analytics_csv,
     initialize_database,
     list_posts,
     list_snapshots,
@@ -288,7 +288,10 @@ if page == "Overview":
         st.success(management_notice)
 
     if not posts:
-        st.info("No posts yet. Import your Notion CSV or add your first post.")
+        st.info(
+            "No posts yet. Choose **Add a post** to start fresh, or **Import CSV** "
+            "to bring in existing records."
+        )
     else:
         table_column, controls_column = st.columns([3, 1])
         with table_column:
@@ -299,7 +302,10 @@ if page == "Overview":
                         "Publication date": post["publication_local_date"],
                         "Topic": post["topic"],
                         "Post URL": post["post_url"],
-                        "Snapshots": post["snapshot_count"],
+                        "Metrics captured": (
+                            f"{post['recorded_snapshot_count']} / "
+                            f"{post['scheduled_milestone_count']}"
+                        ),
                     }
                     for post in posts
                 ],
@@ -410,7 +416,8 @@ if page == "Overview":
             snapshot_count = post_to_delete["snapshot_count"]
             st.warning(
                 f"Deleting {deleting_post_id} permanently removes the post and "
-                f"its {snapshot_count} snapshot(s). This cannot be undone."
+                f"its {snapshot_count} snapshot row(s), including scheduled "
+                "placeholders. This cannot be undone."
             )
             confirmed = st.checkbox(
                 f"I understand: permanently delete {deleting_post_id}",
@@ -701,24 +708,24 @@ elif page == "Import CSV":
     if uploaded is not None:
         st.caption(f"Selected: {uploaded.name} ({uploaded.size:,} bytes)")
         st.warning(
-            "Importing again updates rows with matching snapshot IDs and does not "
-            "create duplicates. Existing manually entered records are not deleted."
+            "Rows with matching snapshot IDs are updated; other local records are "
+            "kept. Missing standard milestones are created automatically."
         )
         if st.button("Import CSV into this computer", type="primary"):
             try:
-                result = import_notion_csv(uploaded.getvalue())
+                result = import_analytics_csv(uploaded.getvalue())
             except (ValueError, UnicodeDecodeError) as exc:
                 st.error(str(exc))
             except Exception as exc:
                 st.error(f"Import failed. No partial import was saved. Details: {exc}")
             else:
                 st.success(
-                    f"Imported {result['posts']} posts and "
-                    f"{result['snapshots']} snapshots into the local database."
+                    f"Processed {result['posts']} post record(s) and "
+                    f"{result['snapshots']} CSV snapshot row(s). Missing standard "
+                    "milestones were scheduled automatically."
                 )
     st.caption(
-        "Imported records are stored in the LinkedInAnalyticsPrivate folder "
-        "under your Windows user profile."
+        "Imported records are saved in the local SQLite database outside the project folder."
     )
 
 elif page == "Add a post":
@@ -1100,6 +1107,7 @@ elif page == "Backup & export":
     snapshot_export_fields = (
         "snapshot_id",
         "post_id",
+        "publication_local_date",
         "collection_date",
         "interval",
         "collection_status",
@@ -1131,6 +1139,7 @@ elif page == "Backup & export":
                     or snapshot_code(item["post_id"], item["interval"])
                 ),
                 "post_id": item["post_id"],
+                "publication_local_date": post.get("publication_local_date", ""),
                 "collection_date": item["collection_date"],
                 "interval": item["interval"],
                 "collection_status": item.get("collection_status", "recorded"),

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 import os
 import sqlite3
 import tempfile
@@ -11,7 +12,12 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Iterator
 
-from scheduling import SNAPSHOT_METRIC_FIELDS, snapshot_code, snapshot_schedule
+from scheduling import (
+    SNAPSHOT_INTERVAL_DAYS,
+    SNAPSHOT_METRIC_FIELDS,
+    snapshot_code,
+    snapshot_schedule,
+)
 
 DEFAULT_DB_PATH = Path.home() / "LinkedInAnalyticsPrivate" / "analytics.db"
 
@@ -181,23 +187,40 @@ def _parse_date(value: str) -> str:
     raise ValueError(f"Unrecognized date: {value}")
 
 
-def _number(value: str, *, percent: bool = False) -> float | int | None:
+def _number(
+    value: str,
+    *,
+    percent: bool = False,
+    maximum: float | None = None,
+) -> float | int | None:
+    """Parse a CSV metric without silently truncating counts or accepting infinity."""
     value = (value or "").strip().replace(",", "")
     if not value:
         return None
     value = value.removesuffix("%").strip()
     try:
-        return float(value) if percent else int(float(value))
+        number = float(value)
     except ValueError as exc:
         raise ValueError(f"Unrecognized numeric value: {value}") from exc
+    if not math.isfinite(number):
+        raise ValueError(f"Numeric values must be finite: {value}")
+    if number < 0:
+        raise ValueError(f"Numeric values cannot be negative: {value}")
+    if maximum is not None and number > maximum:
+        raise ValueError(f"Value must be no greater than {maximum}: {value}")
+    if percent:
+        return number
+    if not number.is_integer():
+        raise ValueError(f"Counts must be whole numbers: {value}")
+    return int(number)
 
 
-def import_notion_csv(file_bytes: bytes) -> dict[str, int]:
-    """Import one Notion database CSV; repeated imports update matching records."""
+def import_analytics_csv(file_bytes: bytes) -> dict[str, int]:
+    """Import one prepared analytics CSV; repeated imports update matching rows."""
     try:
         text = file_bytes.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
-        raise ValueError("Please choose a UTF-8 Notion CSV export.") from exc
+        raise ValueError("Please choose a UTF-8 analytics CSV.") from exc
     reader = csv.DictReader(io.StringIO(text))
     if not reader.fieldnames:
         raise ValueError("The selected file has no CSV header row.")
@@ -205,32 +228,117 @@ def import_notion_csv(file_bytes: bytes) -> dict[str, int]:
     required = {"snapshot_id", "post_id", "collection_date", "interval"}
     if not required.issubset(headers):
         raise ValueError(
-            "This file does not look like the LinkedIn snapshots export. "
-            "It must contain snapshot_id, post_id, collection_date, and interval."
+            "This file does not match the prepared analytics format. "
+            "Required headers: snapshot_id, post_id, collection_date, and interval."
         )
 
+    raw_metric_fields = (
+        "impressions", "reach", "reactions", "comments", "reposts", "saves",
+        "sends", "profile_views", "new_followers", "clicks",
+        "in_network_pct", "out_of_network_pct",
+    )
     rows: list[dict[str, Any]] = []
     post_info: dict[str, dict[str, str]] = {}
+    seen_snapshot_ids: set[str] = set()
+    seen_milestones: set[tuple[str, str]] = set()
+
     for raw in reader:
-        row = {str(key).strip(): (value or "").strip() for key, value in raw.items() if key}
+        row = {
+            str(key).strip(): (value or "").strip()
+            for key, value in raw.items()
+            if key
+        }
         snapshot_id, post_id = row.get("snapshot_id", ""), row.get("post_id", "")
         if not snapshot_id or not post_id:
             continue
+        if snapshot_id in seen_snapshot_ids:
+            raise ValueError(f"Snapshot ID {snapshot_id} appears more than once in this CSV.")
+        seen_snapshot_ids.add(snapshot_id)
+
         collection_date = _parse_date(row.get("collection_date", ""))
         interval = row.get("interval", "")
-        if not interval:
-            raise ValueError(f"Snapshot {snapshot_id} is missing its interval.")
-        initial = interval.lower().startswith("initial")
+        if interval not in SNAPSHOT_INTERVAL_DAYS:
+            allowed = ", ".join(SNAPSHOT_INTERVAL_DAYS)
+            raise ValueError(
+                f"Snapshot {snapshot_id} has an unknown interval. "
+                f"Use one of: {allowed}."
+            )
+        milestone_key = (post_id, interval)
+        if milestone_key in seen_milestones:
+            raise ValueError(
+                f"Post {post_id} has more than one {interval} row in this CSV."
+            )
+        seen_milestones.add(milestone_key)
+
+        supplied_publication_date = (
+            _parse_date(row["publication_local_date"])
+            if row.get("publication_local_date")
+            else ""
+        )
         post = post_info.setdefault(
             post_id,
             {
-                "publication_local_date": collection_date,
+                "publication_local_date": "",
                 "post_text": "",
                 "post_url": "",
             },
         )
-        if initial:
+        if supplied_publication_date:
+            existing_date = post["publication_local_date"]
+            if existing_date and existing_date != supplied_publication_date:
+                raise ValueError(
+                    f"Post {post_id} has conflicting publication_local_date values."
+                )
+            post["publication_local_date"] = supplied_publication_date
+
+        if interval == "Initial snapshot":
+            existing_date = post["publication_local_date"]
+            if existing_date and existing_date != collection_date:
+                raise ValueError(
+                    f"Post {post_id}: the Initial snapshot date must match "
+                    "publication_local_date."
+                )
             post["publication_local_date"] = collection_date
+
+        status = row.get("collection_status", "").lower() or "recorded"
+        if status not in {"planned", "recorded", "pending"}:
+            raise ValueError(
+                f"Snapshot {snapshot_id} has an invalid collection_status. "
+                "Use planned, recorded, or pending."
+            )
+
+        metrics = {
+            "impressions": _number(row.get("impressions", "")),
+            "reach": _number(row.get("reach", "")),
+            "reactions": _number(row.get("reactions", "")),
+            "comments": _number(row.get("comments", "")),
+            "reposts": _number(row.get("reposts", "")),
+            "saves": _number(row.get("saves", "")),
+            "sends": _number(row.get("sends", "")),
+            "profile_views": _number(row.get("prof_views", "")),
+            "new_followers": _number(row.get("new_follow", "")),
+            "clicks": _number(row.get("clicks", "")),
+            "in_network_pct": _number(
+                row.get("in_network_pct", ""), percent=True, maximum=100
+            ),
+            "out_of_network_pct": _number(
+                row.get("out_of_network_pct", ""), percent=True, maximum=100
+            ),
+        }
+        supplied_core_interactions = _number(row.get("core_interactions", ""))
+        supplied_core_rate = _number(
+            row.get("core_engagement_rate", ""), percent=True
+        )
+        if status in {"planned", "pending"} and (
+            any(metrics[field] is not None for field in raw_metric_fields)
+            or supplied_core_interactions is not None
+            or supplied_core_rate is not None
+        ):
+            raise ValueError(
+                f"Snapshot {snapshot_id} is marked {status} but contains metric values. "
+                "Clear the metrics or mark the row recorded."
+            )
+
         content = row.get("Post Content (Text)", "")
         if content and not post["post_text"]:
             post["post_text"] = content
@@ -242,27 +350,10 @@ def import_notion_csv(file_bytes: bytes) -> dict[str, int]:
                 "post_id": post_id,
                 "collection_date": collection_date,
                 "interval": interval,
-                "impressions": _number(row.get("impressions", "")),
-                "reach": _number(row.get("reach", "")),
-                "reactions": _number(row.get("reactions", "")),
-                "comments": _number(row.get("comments", "")),
-                "reposts": _number(row.get("reposts", "")),
-                "saves": _number(row.get("saves", "")),
-                "sends": _number(row.get("sends", "")),
-                "profile_views": _number(row.get("prof_views", "")),
-                "new_followers": _number(row.get("new_follow", "")),
-                "clicks": _number(row.get("clicks", "")),
-                "in_network_pct": _number(row.get("in_network_pct", ""), percent=True),
-                "out_of_network_pct": _number(row.get("out_of_network_pct", ""), percent=True),
-                "core_interactions": _number(row.get("core_interactions", "")),
-                "core_engagement_rate": _number(
-                    row.get("core_engagement_rate", ""), percent=True
-                ),
-                "collection_status": (
-                    row.get("collection_status", "").lower()
-                    if row.get("collection_status", "").lower() in {"recorded", "pending"}
-                    else "recorded"
-                ),
+                **metrics,
+                "core_interactions": supplied_core_interactions,
+                "core_engagement_rate": supplied_core_rate,
+                "collection_status": status,
                 "notes": row.get("notes", ""),
             }
         )
@@ -270,19 +361,22 @@ def import_notion_csv(file_bytes: bytes) -> dict[str, int]:
     if not rows:
         raise ValueError("No snapshot rows with both snapshot_id and post_id were found.")
 
-    # Recalculate derived metrics from the raw measures so imported, added, and
-    # edited snapshots all follow the same definition.
+    for post_id, post in post_info.items():
+        if not post["publication_local_date"]:
+            raise ValueError(
+                f"Post {post_id} has no publication date. Include an Initial snapshot "
+                "row or a publication_local_date column."
+            )
+
+    # Recalculate derived metrics from raw values so all entry paths use one rule.
     for row in rows:
-        if row["collection_status"] == "pending":
-            for field in (
-                "impressions", "reach", "reactions", "comments", "reposts",
-                "saves", "sends", "profile_views", "new_followers", "clicks",
-                "in_network_pct", "out_of_network_pct",
-            ):
-                row[field] = None
-        row["core_interactions"], row["core_engagement_rate"] = (
-            calculate_core_metrics(row)
-        )
+        if row["collection_status"] in {"planned", "pending"}:
+            row["core_interactions"] = None
+            row["core_engagement_rate"] = None
+        else:
+            row["core_interactions"], row["core_engagement_rate"] = (
+                calculate_core_metrics(row)
+            )
 
     with connect() as connection:
         for post_id, post in post_info.items():
@@ -336,7 +430,29 @@ def list_posts() -> list[dict[str, Any]]:
             """
             SELECT p.*,
                    (SELECT COUNT(*) FROM snapshots s WHERE s.post_id = p.post_id)
-                       AS snapshot_count
+                       AS snapshot_count,
+                   (SELECT COUNT(DISTINCT s.interval)
+                    FROM snapshots s
+                    WHERE s.post_id = p.post_id
+                      AND s.interval IN (
+                          'Initial snapshot', '24 hours', '72 hours', '7 days', '30 days'
+                      )
+                      AND s.collection_status = 'recorded'
+                      AND (
+                          s.impressions IS NOT NULL OR s.reach IS NOT NULL
+                          OR s.reactions IS NOT NULL OR s.comments IS NOT NULL
+                          OR s.reposts IS NOT NULL OR s.saves IS NOT NULL
+                          OR s.sends IS NOT NULL OR s.profile_views IS NOT NULL
+                          OR s.new_followers IS NOT NULL OR s.clicks IS NOT NULL
+                          OR s.in_network_pct IS NOT NULL
+                          OR s.out_of_network_pct IS NOT NULL
+                      )) AS recorded_snapshot_count,
+                   (SELECT COUNT(DISTINCT s.interval)
+                    FROM snapshots s
+                    WHERE s.post_id = p.post_id
+                      AND s.interval IN (
+                          'Initial snapshot', '24 hours', '72 hours', '7 days', '30 days'
+                      )) AS scheduled_milestone_count
             FROM posts p
             ORDER BY p.publication_local_date DESC, p.post_id
             """
