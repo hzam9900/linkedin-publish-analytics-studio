@@ -9,12 +9,12 @@ A local Streamlit app for recording LinkedIn posts and performance snapshots. Th
 You do not need a Notion export or an existing CSV.
 
 1. Install and run the app using the instructions below.
-2. In the sidebar, choose **Add a post** and enter a post ID, its publication local date, and any post details you want to track.
-3. Choose **Record a snapshot** at a milestone. Mark it **Recorded** when you enter metrics. If you are unavailable or LinkedIn has not surfaced the analytics, mark it **Not collected yet**; the app saves the milestone without treating blank values as zero.
+2. In the sidebar, choose **Add a post** and enter a post ID, its publication local date, and any post details you want to track. Saving a post automatically creates five scheduled snapshot rows.
+3. Choose **Record a snapshot** to fill a milestone row. Mark it **Recorded** when you enter metrics. If you are unavailable or LinkedIn has not surfaced the analytics, mark it **Not collected yet**; the app saves the milestone without treating blank values as zero.
 4. When metrics are available, use **Overview → Recent snapshots → Edit snapshot**, switch the status to **Recorded**, and enter the values. Blank metric fields stay blank; enter 0 only when LinkedIn reports an actual zero.
 5. Core metrics are calculated automatically. **Collection reminders** and **30-day schedule** show milestones while the app is open.
 
-The planned milestones are **Initial snapshot**, **24 hours**, **72 hours**, **7 days**, and **30 days**. These use calendar days from the publication local date. The 72-hour milestone is day 3; the 30-day date is publication date + 30 calendar days, not one month later.
+The planned milestones are **Initial snapshot**, **24 hours**, **72 hours**, **7 days**, and **30 days**. These use calendar days from the publication local date. The 72-hour milestone is day 3; the 30-day date is publication date + 30 calendar days, not one month later. Existing posts are backfilled with any missing schedule rows when the app starts; recorded or explicitly pending snapshots are preserved.
 
 ### 2. Bringing data from an existing tool
 
@@ -64,7 +64,7 @@ GitHub explains [how forks work](https://docs.github.com/en/pull-requests/refere
 
 - Add and edit posts, including the post ID and LinkedIn URL; delete a post with its snapshots after confirming.
 - Import one prepared CSV, or enter posts and snapshots manually.
-- Record milestones as **Recorded** or **Not collected yet**; pending captures do not count as zeroes, do not trigger data-quality warnings, and can be edited when analytics become available. Empty future milestones show as **Upcoming** and are checked only after their planned date.
+- Automatically create all five scheduled milestone rows when a post is added, and backfill missing rows for existing posts when the app starts. Empty future milestones show as **Upcoming**; overdue planned rows remain available for recording or marking **Not collected yet** and are excluded from metric quality checks.
 - Enter impressions, reach, reactions, comments, reposts, saves, sends, profile views, new followers, clicks, in-network percentage, out-of-network percentage, and snapshot notes. Blank fields remain unknown; enter 0 only when LinkedIn reports a true zero.
 - Calculate core interactions and core engagement rate automatically.
 - Flag missing or inconsistent network percentages and incomplete core metrics.
@@ -76,7 +76,7 @@ GitHub explains [how forks work](https://docs.github.com/en/pull-requests/refere
 - **Core interactions** = reactions + comments + reposts.
 - **Core engagement rate** = core interactions ÷ impressions × 100.
 - Both core metrics are recalculated when you import, add, or edit a snapshot. The app leaves core interactions blank until reactions, comments, and reposts are all entered; it leaves the rate blank until impressions are greater than zero.
-- A **Not collected yet** snapshot stores no metric values and is excluded from quality warnings and missing-milestone reminders until edited. Empty snapshots whose planned collection dates are in the future are labeled **Upcoming** and are not quality-checked early.
+- Each post has five scheduled snapshot rows: Initial, 24 hours, 72 hours, 7 days, and 30 days. Empty future or same-day rows are labeled **Upcoming**; overdue planned rows are labeled **Awaiting collection**. Planned rows stay out of data-quality warnings until metrics are entered. A **Not collected yet** snapshot stores no metric values and is excluded from quality warnings and missing-milestone reminders until edited.
 - In-network and out-of-network values are percentages of impressions, not raw view counts. For recorded snapshots, the app flags a split when either value is missing or the two values do not total approximately 100% (within one percentage point).
 
 The app is a local first MVP. It does not connect to LinkedIn or provide automatic desktop notifications.

@@ -242,13 +242,20 @@ def snapshot_has_metrics(item):
     return any(item.get(key) is not None for key, _, _ in SNAPSHOT_METRIC_SPECS)
 
 
+def snapshot_is_planned(item):
+    return (
+        item.get("collection_status", "recorded") == "planned"
+        and not snapshot_has_metrics(item)
+    )
+
+
 def snapshot_is_upcoming(item, today=None):
-    """An empty planned snapshot is upcoming until its scheduled collection date."""
+    """An empty milestone is upcoming through its planned collection date."""
     if snapshot_is_pending(item) or snapshot_has_metrics(item):
         return False
     publication_date = date.fromisoformat(item["publication_local_date"])
     due_date = snapshot_schedule(publication_date).get(item["interval"])
-    return due_date is not None and due_date > (today or date.today())
+    return due_date is not None and due_date >= (today or date.today())
 
 
 def snapshot_collection_label(item):
@@ -256,6 +263,8 @@ def snapshot_collection_label(item):
         return "Not collected yet"
     if snapshot_is_upcoming(item):
         return "Upcoming"
+    if snapshot_is_planned(item):
+        return "Awaiting collection"
     return "Recorded"
 
 
@@ -264,6 +273,8 @@ def snapshot_check_label(item, recorded_label):
         return "Not collected yet"
     if snapshot_is_upcoming(item):
         return "Upcoming"
+    if snapshot_is_planned(item):
+        return "Awaiting collection"
     return recorded_label
 
 
@@ -480,6 +491,7 @@ if page == "Overview":
         quality_issues = [
             item for item in snapshots
             if not snapshot_is_pending(item)
+            and not snapshot_is_planned(item)
             and not snapshot_is_upcoming(item)
             and (
                 network_split_status(
@@ -492,6 +504,10 @@ if page == "Overview":
         ]
         pending_snapshots = [item for item in snapshots if snapshot_is_pending(item)]
         upcoming_snapshots = [item for item in snapshots if snapshot_is_upcoming(item)]
+        awaiting_snapshots = [
+            item for item in snapshots
+            if snapshot_is_planned(item) and not snapshot_is_upcoming(item)
+        ]
         if pending_snapshots:
             st.info(
                 "Scheduled posts may go live while you’re offline, so a snapshot "
@@ -499,8 +515,14 @@ if page == "Overview":
             )
         if upcoming_snapshots:
             st.info(
-                f"{len(upcoming_snapshots)} future snapshot(s) are Upcoming; "
-                "they will be checked after their planned collection date."
+                f"{len(upcoming_snapshots)} scheduled snapshot(s) are Upcoming "
+                "or due today; data checks begin after the planned collection date."
+            )
+        if awaiting_snapshots:
+            st.info(
+                f"{len(awaiting_snapshots)} planned snapshot(s) are awaiting "
+                "collection. Enter the analytics when available, or mark the "
+                "milestone Not collected yet if it was missed."
             )
         if quality_issues:
             st.warning(

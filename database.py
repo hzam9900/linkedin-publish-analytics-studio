@@ -7,9 +7,11 @@ import os
 import sqlite3
 import tempfile
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Iterator
+
+from scheduling import SNAPSHOT_METRIC_FIELDS, snapshot_code, snapshot_schedule
 
 DEFAULT_DB_PATH = Path.home() / "LinkedInAnalyticsPrivate" / "analytics.db"
 
@@ -106,6 +108,65 @@ def initialize_database() -> None:
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_snapshots_source_id "
             "ON snapshots(source_snapshot_id) WHERE source_snapshot_id IS NOT NULL"
         )
+        for post in connection.execute(
+            "SELECT post_id, publication_local_date FROM posts"
+        ).fetchall():
+            _ensure_post_snapshot_schedule(
+                connection, post["post_id"], post["publication_local_date"]
+            )
+
+
+def _ensure_post_snapshot_schedule(
+    connection: sqlite3.Connection,
+    post_id: str,
+    publication_local_date: str,
+) -> None:
+    """Create or refresh empty planned rows for each standard milestone."""
+    schedule = snapshot_schedule(date.fromisoformat(publication_local_date))
+    metric_columns = ", ".join(SNAPSHOT_METRIC_FIELDS)
+    for interval, due_date in schedule.items():
+        rows = connection.execute(
+            f"""
+            SELECT snapshot_id, collection_status, source_snapshot_id,
+                   {metric_columns}
+            FROM snapshots
+            WHERE post_id = ? AND interval = ?
+            ORDER BY snapshot_id
+            """,
+            (post_id, interval),
+        ).fetchall()
+
+        if any(
+            row["collection_status"] == "pending"
+            or any(row[field] is not None for field in SNAPSHOT_METRIC_FIELDS)
+            for row in rows
+        ):
+            continue
+
+        source_id = snapshot_code(post_id, interval)
+        if rows:
+            # Empty legacy/imported rows are scheduled placeholders. Keep their
+            # notes and external IDs, but align the date with the post schedule.
+            connection.execute(
+                """
+                UPDATE snapshots
+                SET collection_date = ?,
+                    collection_status = 'planned',
+                    source_snapshot_id = COALESCE(source_snapshot_id, ?)
+                WHERE snapshot_id = ?
+                """,
+                (due_date.isoformat(), source_id, rows[0]["snapshot_id"]),
+            )
+        else:
+            connection.execute(
+                """
+                INSERT INTO snapshots
+                    (post_id, collection_date, interval, collection_status,
+                     source_snapshot_id)
+                VALUES (?, ?, ?, 'planned', ?)
+                """,
+                (post_id, due_date.isoformat(), interval, source_id),
+            )
 
 
 def _parse_date(value: str) -> str:
@@ -262,6 +323,10 @@ def import_notion_csv(file_bytes: bytes) -> dict[str, int]:
                 """,
                 tuple(row[field] for field in fields),
             )
+        for post_id, post in post_info.items():
+            _ensure_post_snapshot_schedule(
+                connection, post_id, post["publication_local_date"]
+            )
     return {"posts": len(post_info), "snapshots": len(rows)}
 
 
@@ -304,6 +369,9 @@ def add_post(
                 media_path,
                 post_url,
             ),
+        )
+        _ensure_post_snapshot_schedule(
+            connection, post_id.strip(), publication_local_date
         )
 
 
@@ -381,6 +449,9 @@ def update_post(
                             snapshot["snapshot_id"],
                         ),
                     )
+        _ensure_post_snapshot_schedule(
+            connection, target_id, publication_local_date
+        )
 
 
 def delete_post(post_id: str) -> None:

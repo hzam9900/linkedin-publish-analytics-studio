@@ -55,7 +55,7 @@ def missing_snapshot_schedule(
     publication_local_date: date,
     snapshots: list[dict[str, Any]],
 ) -> dict[str, date]:
-    """Return milestones without a saved or explicitly pending snapshot."""
+    """Return milestones without metrics or an explicit Not collected yet status."""
     complete_intervals = {
         row.get("interval")
         for row in snapshots
