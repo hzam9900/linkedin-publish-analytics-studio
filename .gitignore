@@ -1,0 +1,14 @@
+# Private local records and media
+*.db
+*.sqlite
+*.sqlite3
+data/
+private_data/
+LinkedInAnalyticsPrivate/
+
+# Python generated files
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
