@@ -494,9 +494,8 @@ if page == "Overview":
         upcoming_snapshots = [item for item in snapshots if snapshot_is_upcoming(item)]
         if pending_snapshots:
             st.info(
-                f"{len(pending_snapshots)} snapshot(s) are marked Not collected yet. "
-                "They are excluded from data-quality warnings and can be edited "
-                "when you have the analytics."
+                "Scheduled posts may go live while you’re offline, so a snapshot "
+                "can be missed. Add the analytics later if they become available."
             )
         if upcoming_snapshots:
             st.info(
